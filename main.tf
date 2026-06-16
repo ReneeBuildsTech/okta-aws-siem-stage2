@@ -86,21 +86,21 @@ resource "aws_iam_role_policy" "okta_poller" {
       },
       {
         # Scoped to okta/siem/* prefix — covers rotation suffix on your verified ARN
-        Sid    = "SecretsManagerRead"
-        Effect = "Allow"
-        Action = ["secretsmanager:GetSecretValue"]
+        Sid      = "SecretsManagerRead"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
         Resource = "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:okta/siem/*"
       },
       {
-        Sid    = "SNSPublish"
-        Effect = "Allow"
-        Action = ["sns:Publish"]
+        Sid      = "SNSPublish"
+        Effect   = "Allow"
+        Action   = ["sns:Publish"]
         Resource = "arn:aws:sns:${var.aws_region}:${data.aws_caller_identity.current.account_id}:okta-siem-alerts"
       },
       {
-        Sid    = "SSMReadOktaDomain"
-        Effect = "Allow"
-        Action = ["ssm:GetParameter"]
+        Sid      = "SSMReadOktaDomain"
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
         Resource = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/okta-siem/*"
       }
     ]
@@ -242,8 +242,8 @@ resource "aws_kinesis_firehose_delivery_stream" "okta_siem" {
     bucket_arn          = aws_s3_bucket.org_siem_logs.arn
     prefix              = "source=okta/year=!{timestamp:yyyy}/month=!{timestamp:MM}/day=!{timestamp:dd}/"
     error_output_prefix = "source=okta-errors/!{firehose:error-output-type}/year=!{timestamp:yyyy}/month=!{timestamp:MM}/"
-    buffering_size      = 1    # MB  — minimum (near-real-time delivery)
-    buffering_interval  = 60   # sec — minimum
+    buffering_size      = 1  # MB  — minimum (near-real-time delivery)
+    buffering_interval  = 60 # sec — minimum
     compression_format  = "UNCOMPRESSED"
   }
 }
@@ -256,7 +256,7 @@ resource "aws_kinesis_firehose_delivery_stream" "okta_siem" {
 resource "aws_cloudwatch_log_subscription_filter" "okta_to_firehose" {
   name            = "okta-to-firehose"
   log_group_name  = aws_cloudwatch_log_group.okta_siem.name
-  filter_pattern  = ""   # empty string = forward all events
+  filter_pattern  = "" # empty string = forward all events
   destination_arn = aws_kinesis_firehose_delivery_stream.okta_siem.arn
   role_arn        = aws_iam_role.cloudwatch_firehose.arn
 }
@@ -268,7 +268,7 @@ resource "aws_cloudwatch_log_subscription_filter" "okta_to_firehose" {
 
 resource "aws_dynamodb_table" "okta_siem_cursor" {
   name         = "okta-siem-cursor"
-  billing_mode = "PAY_PER_REQUEST"   # free-tier friendly; no capacity planning needed
+  billing_mode = "PAY_PER_REQUEST" # free-tier friendly; no capacity planning needed
   hash_key     = "poller_id"
 
   attribute {
@@ -316,18 +316,48 @@ resource "aws_glue_catalog_table" "okta_siem_logs" {
       serialization_library = "org.openx.data.jsonserde.JsonSerDe"
     }
 
-    columns { name = "eventtype" type = "string" }
-    columns { name = "actor"     type = "struct<login:string,displayName:string>" }
-    columns { name = "client"    type = "struct<geographicalContext:struct<country:string,city:string>,ipAddress:string>" }
-    columns { name = "outcome"   type = "struct<result:string,reason:string>" }
-    columns { name = "target"    type = "array<struct<login:string,displayName:string,type:string>>" }
-    columns { name = "published" type = "string" }
+    columns {
+      name = "eventtype"
+      type = "string"
+    }
+    columns {
+      name = "actor"
+      type = "struct<login:string,displayName:string>"
+    }
+    columns {
+      name = "client"
+      type = "struct<geographicalContext:struct<country:string,city:string>,ipAddress:string>"
+    }
+    columns {
+      name = "outcome"
+      type = "struct<result:string,reason:string>"
+    }
+    columns {
+      name = "target"
+      type = "array<struct<login:string,displayName:string,type:string>>"
+    }
+    columns {
+      name = "published"
+      type = "string"
+    }
   }
 
-  partition_keys { name = "source" type = "string" }
-  partition_keys { name = "year"   type = "int" }
-  partition_keys { name = "month"  type = "int" }
-  partition_keys { name = "day"    type = "int" }
+  partition_keys {
+    name = "source"
+    type = "string"
+  }
+  partition_keys {
+    name = "year"
+    type = "int"
+  }
+  partition_keys {
+    name = "month"
+    type = "int"
+  }
+  partition_keys {
+    name = "day"
+    type = "int"
+  }
 }
 
 
@@ -367,7 +397,7 @@ resource "aws_sns_topic_subscription" "email_alert" {
 
 resource "aws_security_group" "okta_poller" {
   name        = "okta-siem-poller-sg"
-  description = "Okta SIEM poller — SSH inbound from admin IP only; HTTPS outbound only"
+  description = "Okta SIEM poller - SSH inbound from admin IP only; HTTPS outbound only"
   vpc_id      = data.aws_vpc.target.id
 
   # SSH — restricted to your IP only (set allowed_ssh_cidr in tfvars)
@@ -401,7 +431,7 @@ resource "aws_security_group" "okta_poller" {
 resource "aws_instance" "okta_poller" {
   ami                    = var.ami_id
   instance_type          = var.instance_type
-  key_name               = var.key_name
+  key_name               = "your-ec2-key-pair-name"
   subnet_id              = var.subnet_id != "" ? var.subnet_id : data.aws_subnets.target.ids[0]
   vpc_security_group_ids = [aws_security_group.okta_poller.id]
   iam_instance_profile   = aws_iam_instance_profile.okta_poller.name
@@ -421,7 +451,14 @@ resource "aws_instance" "okta_poller" {
   metadata_options {
     http_tokens                 = "required"
     http_put_response_hop_limit = 1
-  }
+   }
+
+  # Lifecycle Rule Addition
+  lifecycle {
+    ignore_changes = [key_name]
+  } 
+
+
 
   root_block_device {
     volume_size           = 20
@@ -455,7 +492,7 @@ resource "aws_ssm_parameter" "okta_domain" {
 resource "aws_cloudwatch_log_metric_filter" "poller_heartbeat" {
   name           = "okta-poller-heartbeat"
   log_group_name = aws_cloudwatch_log_group.okta_siem.name
-  pattern        = ""   # match all log events
+  pattern        = "" # match all log events
 
   metric_transformation {
     name      = "PollerHeartbeat"
@@ -466,13 +503,13 @@ resource "aws_cloudwatch_log_metric_filter" "poller_heartbeat" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "poller_silence" {
-  alarm_name        = "okta-poller-silence"
-  alarm_description = "Okta SIEM poller has not written logs in ${var.poller_silence_threshold_minutes} minutes."
-  namespace         = "OktaSIEM"
-  metric_name       = "PollerHeartbeat"
-  statistic         = "Sum"
-  period            = 60   # evaluate every 1 minute
-  evaluation_periods = var.poller_silence_threshold_minutes
+  alarm_name          = "okta-poller-silence"
+  alarm_description   = "Okta SIEM poller has not written logs in ${var.poller_silence_threshold_minutes} minutes."
+  namespace           = "OktaSIEM"
+  metric_name         = "PollerHeartbeat"
+  statistic           = "Sum"
+  period              = 60 # evaluate every 1 minute
+  evaluation_periods  = var.poller_silence_threshold_minutes
   threshold           = 0
   comparison_operator = "LessThanOrEqualToThreshold"
 
@@ -482,4 +519,194 @@ resource "aws_cloudwatch_metric_alarm" "poller_silence" {
 
   alarm_actions = [aws_sns_topic.siem_alerts.arn]
   ok_actions    = [aws_sns_topic.siem_alerts.arn]
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 13. S3 BUCKET POLICY — Firehose + CloudTrail + Org Member Access
+# ─────────────────────────────────────────────────────────────────────────────
+
+resource "aws_s3_bucket_policy" "org_siem_logs" {
+  bucket = aws_s3_bucket.org_siem_logs.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AllowFirehosePutObject"
+        Effect    = "Allow"
+        Principal = { Service = "firehose.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.org_siem_logs.arn}/*"
+      },
+      {
+        Sid       = "AllowCloudTrailWrite"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = ["s3:GetBucketAcl", "s3:PutObject"]
+        Resource  = [
+          aws_s3_bucket.org_siem_logs.arn,
+          "${aws_s3_bucket.org_siem_logs.arn}/*"
+        ]
+      }
+      
+    ]
+  })
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 14. CLOUDTRAIL — Org-Level Trail with Insights
+# ─────────────────────────────────────────────────────────────────────────────
+
+resource "aws_cloudtrail" "org_trail" {
+  name                          = "org-siem-trail"
+  s3_bucket_name                = aws_s3_bucket.org_siem_logs.id
+  s3_key_prefix                 = "source=cloudtrail"
+  is_organization_trail         = false
+  is_multi_region_trail         = true
+  include_global_service_events = true
+  enable_log_file_validation    = true
+
+  insight_selector {
+    insight_type = "ApiCallRateInsight"
+  }
+
+  depends_on = [aws_s3_bucket_policy.org_siem_logs]
+
+  tags = { Project = "org-siem" }
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 15. S3 LIFECYCLE — Glacier IR at 90 days, 7-year expiry
+# ─────────────────────────────────────────────────────────────────────────────
+
+resource "aws_s3_bucket_lifecycle_configuration" "org_siem_logs" {
+  bucket = aws_s3_bucket.org_siem_logs.id
+
+  rule {
+    id     = "siem-log-lifecycle"
+    status = "Enabled"
+
+    filter { prefix = "" }
+
+    transition {
+      days          = 90
+      storage_class = "GLACIER_IR"
+    }
+
+    expiration {
+      days = 2555
+    }
+  }
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 16. IAM — Lambda Execution Role
+# ─────────────────────────────────────────────────────────────────────────────
+
+resource "aws_iam_role" "siem_responder" {
+  name = "okta-siem-responder-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "siem_responder" {
+  name = "okta-siem-responder-policy"
+  role = aws_iam_role.siem_responder.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "BedrockInvoke"
+        Effect = "Allow"
+        Action = ["bedrock:InvokeModel"]
+        Resource = "arn:aws:bedrock:${var.aws_region}::foundation-model/${var.bedrock_model_id}"
+      },
+      {
+        Sid    = "SNSPublish"
+        Effect = "Allow"
+        Action = ["sns:Publish"]
+        Resource = aws_sns_topic.siem_alerts.arn
+      },
+      {
+        Sid    = "CloudWatchLogs"
+        Effect = "Allow"
+        Action = [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ]
+        Resource = "arn:aws:logs:*:*:*"
+      }
+    ]
+  })
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 17. LAMBDA — SIEM Responder Function
+# ─────────────────────────────────────────────────────────────────────────────
+
+resource "aws_lambda_function" "siem_responder" {
+  function_name    = "okta-siem-responder"
+  role             = aws_iam_role.siem_responder.arn
+  handler          = "lambda_function.lambda_handler"
+  runtime          = "python3.12"
+  filename         = "${path.module}/lambda/siem-responder/siem-responder.zip"
+  source_code_hash = filebase64sha256("${path.module}/lambda/siem-responder/siem-responder.zip")
+  timeout          = 30
+
+  environment {
+    variables = {
+      BEDROCK_MODEL_ID = var.bedrock_model_id
+      SNS_TOPIC_ARN    = aws_sns_topic.siem_alerts.arn
+      SIEM_AWS_REGION  = var.aws_region
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.siem_responder]
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 18. EVENTBRIDGE — Rule + Lambda Target
+# ─────────────────────────────────────────────────────────────────────────────
+
+resource "aws_cloudwatch_event_rule" "okta_failed_logins" {
+  name        = "okta-failed-logins"
+  description = "Trigger Lambda on Okta failed login events"
+
+  event_pattern = jsonencode({
+    source      = ["aws.partner/okta.com"]
+    detail-type = ["Okta Event"]
+    detail = {
+      eventType = ["user.session.start"]
+      outcome = {
+        result = ["FAILURE"]
+      }
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "siem_responder" {
+  rule      = aws_cloudwatch_event_rule.okta_failed_logins.name
+  target_id = "siem-responder-lambda"
+  arn       = aws_lambda_function.siem_responder.arn
+}
+
+resource "aws_lambda_permission" "eventbridge" {
+  statement_id  = "AllowEventBridgeInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.siem_responder.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.okta_failed_logins.arn
 }
