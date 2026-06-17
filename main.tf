@@ -629,7 +629,7 @@ resource "aws_iam_role_policy" "siem_responder" {
         Sid    = "BedrockInvoke"
         Effect = "Allow"
         Action = ["bedrock:InvokeModel"]
-        Resource = "arn:aws:bedrock:${var.aws_region}::foundation-model/${var.bedrock_model_id}"
+        Resource = "*"
       },
       {
         Sid    = "SNSPublish"
