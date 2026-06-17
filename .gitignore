@@ -1,0 +1,12 @@
+# Terraform
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.backup
+terraform.tfvars
+
+# Lambda build artifacts
+lambda/**/*.zip
+
+# OS
+.DS_Store
