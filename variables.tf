@@ -31,12 +31,9 @@ variable "alert_email" {
 
 # ── EC2 / Compute ────────────────────────────────────────────────────────────
 variable "ami_id" {
-  description = <<-EOT
-    RHEL 10 AMI ID in us-east-1.
-    Find via: AWS Console -> EC2 -> AMI Catalog -> search "RHEL-10"
-    Filter by owner: 309956199498 (official Red Hat AMIs)
-  EOT
-  type        = string
+  type = string
+  description = "The AMI ID for the RHEL 10 instance"
+  default     = "ami-041a9f57d0026c465" 
 }
 
 variable "instance_type" {
@@ -77,4 +74,16 @@ variable "poller_silence_threshold_minutes" {
   description = "Minutes of log silence before the heartbeat alarm fires."
   type        = number
   default     = 15
+}
+
+
+variable "bedrock_model_id" {
+  description = "Amazon Bedrock foundation model ID"
+  type        = string
+  default     = "anthropic.claude-3-sonnet-20240229-v1:0"
+}
+variable "bedrock_model_id" {
+  description = "Amazon Bedrock foundation model ID"
+  type        = string
+  default     = "anthropic.claude-3-sonnet-20240229-v1:0"
 }
