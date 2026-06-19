@@ -1,0 +1,72 @@
+name: Drift Detection
+
+on:
+  schedule:
+    # Runs daily at 08:00 UTC
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+    # Allow manual trigger from GitHub Actions UI
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  drift:
+    name: Terraform Drift Detection
+    runs-on: [self-hosted, okta-siem]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Plan — Drift Check
+        id: drift
+        run: |
+          terraform plan \
+            -var="allowed_ssh_cidr=${{ secrets.ALLOWED_SSH_CIDR }}" \
+            -var="key_name=your-ec2-key-pair-name" \
+            -var="alert_email=${{ secrets.ALERT_EMAIL }}" \
+            -var="ami_id=${{ secrets.AMI_ID }}" \
+            -var="okta_domain=${{ secrets.OKTA_DOMAIN }}" \
+            -var="okta_secret_arn=${{ secrets.OKTA_SECRET_ARN }}" \
+            -detailed-exitcode \
+            -no-color 2>&1 | tee /tmp/drift-output.txt
+          echo "exitcode=${PIPESTATUS[0]}" >> $GITHUB_OUTPUT
+        continue-on-error: true
+
+      - name: No Drift Detected
+        if: steps.drift.outputs.exitcode == '0'
+        run: echo "✅ No infrastructure drift detected."
+
+      - name: Drift Detected — Open Issue
+        if: steps.drift.outputs.exitcode == '2'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('/tmp/drift-output.txt', 'utf8');
+            const truncated = plan.length > 60000 ? plan.substring(0, 60000) + '\n...(truncated)' : plan;
+            const date = new Date().toISOString().split('T')[0];
+            github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `⚠️ Infrastructure Drift Detected — ${date}`,
+              body: `## Drift Detection Alert\n\nTerraform detected out-of-band infrastructure changes on ${date}.\n\n**Action required:** Review the plan output below and apply or revert the detected changes.\n\n\`\`\`\n${truncated}\n\`\`\``,
+              labels: ['drift', 'infrastructure', 'automated']
+            });
+
+      - name: Terraform Error
+        if: steps.drift.outputs.exitcode == '1'
+        run: |
+          echo "❌ Terraform plan failed — check configuration."
+          exit 1
