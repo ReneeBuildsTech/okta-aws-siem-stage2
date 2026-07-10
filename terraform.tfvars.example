@@ -1,0 +1,60 @@
+# terraform.tfvars.example
+# Copy this file to terraform.tfvars and populate with your values.
+# NEVER commit terraform.tfvars — it is gitignored.
+#
+# Stage 1 prerequisite resources must already exist before applying Stage 2.
+# Stage 1 repo: https://github.com/ReneeBuildsTech/okta-aws-siem
+
+# ── AWS ──────────────────────────────────────────────────────────────────────
+
+aws_region = "us-east-1"
+
+# ── EC2 ──────────────────────────────────────────────────────────────────────
+
+# Amazon Linux 2023 AMI ID for your target region.
+# Find via: AWS Console → EC2 → AMI Catalog → search "al2023-ami-minimal"
+ami_id = "ami-xxxxxxxxxxxxxxxxx"
+
+# Instance type — t3.micro is sufficient for the poller workload.
+instance_type = "t3.micro"
+
+# Name of the EC2 key pair registered in AWS (must already exist).
+key_name = "your-ec2-key-pair-name"
+
+# Your operator workstation public IP in CIDR notation.
+# Find via: curl https://checkip.amazonaws.com → append /32
+# DO NOT use 0.0.0.0/0
+allowed_ssh_cidr = "x.x.x.x/32"
+
+# Optional: specify a subnet ID. Leave blank to use the default VPC subnet.
+subnet_id = ""
+
+# Optional: specify a VPC ID. Leave blank to use the default VPC.
+vpc_id = ""
+
+# ── OKTA ─────────────────────────────────────────────────────────────────────
+
+# Your Okta developer domain (without https://).
+# Example: integrator-1234567.okta.com
+okta_domain = "your-tenant.okta.com"
+
+# Full ARN of the Secrets Manager secret storing the Okta API token.
+# Find via: aws secretsmanager list-secrets --query "SecretList[?contains(Name,'okta')].ARN"
+okta_secret_arn = "arn:aws:secretsmanager:us-east-1:xxxxxxxxxxxx:secret:okta/siem/api_token-xxxxxx"
+
+# ── ALERTING ─────────────────────────────────────────────────────────────────
+
+# Email address for SNS security alert subscriptions.
+# Must confirm the subscription email before alerts are delivered.
+alert_email = "your-email@example.com"
+
+# Minutes of poller log silence before the heartbeat alarm fires.
+poller_silence_threshold_minutes = 15
+
+# ── BEDROCK ──────────────────────────────────────────────────────────────────
+
+# Amazon Bedrock inference profile ID for AI-enriched alerts.
+# Default uses Claude Sonnet 4.6 cross-region inference profile.
+# Verify available active profiles via:
+# aws bedrock list-inference-profiles --region us-east-1
+bedrock_model_id = "us.anthropic.claude-sonnet-4-6"
