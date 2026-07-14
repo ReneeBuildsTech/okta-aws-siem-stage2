@@ -1,0 +1,77 @@
+# Compliance Mapping — Okta-AWS SIEM Integration (Stage 2)
+## Okta System Log · AWS EventBridge · Python · AWS Lambda · EC2 Automation · TLS
+
+This document maps every technical control implemented in the Okta-AWS SIEM Integration project to its corresponding requirement across industry compliance frameworks. Each control entry includes the framework, control identifier, requirement description, and the specific implementation evidence from this project.
+
+---
+
+## PCI DSS v4.0
+
+| Control ID | Requirement | Implementation Evidence |
+|---|---|---|
+| Req 7.2.1 | Access to system components must be limited to only those individuals whose job requires such access | AWS IAM execution policies for Lambda restrict permissions strictly to targeted EC2 state changes and log writes (least-privilege write access to CloudWatch) |
+| Req 10.2.1 | Audit logs capture all access to system components | Okta System Log polling captures downstream application, user, and administrative events; stored within AWS CloudWatch Logs with immutable configuration |
+| Req 10.2.4 | Invalid logical access attempts are logged | Failed authentication attempts and suspicious security events captured via Okta API, parsed by the SIEM automation, and flagged for priority review |
+| Req 10.5.1 | Retain audit log history for at least 12 months | AWS CloudWatch log groups configured with specific retention policies; long-term archival offloaded to encrypted Amazon S3 buckets |
+| Req 12.3.3 | All cryptographic keys and certificates are documented and in use | API communication securely establishes session states over TLS 1.3 (HTTPS) to Okta developer endpoints and AWS service APIs |
+
+---
+
+## SOX ITGC (IT General Controls)
+
+| Control ID | Requirement | Implementation Evidence |
+|---|---|---|
+| CC6.1 | Logical access security measures restrict access | API calls to Okta use OAuth 2.0 / scoped API tokens; local automation environment restricts access using private regional environment variables (`us-east-1`) |
+| CC7.2 | The entity monitors system components for anomalies | Automated Python engine polls Okta System Log API, parses JSON payloads for anomalous events, and forwards them to AWS CloudWatch for alerting |
+| Section 404 | Management assessment of internal controls over financial reporting | Automated infrastructure remediation (EC2 shutdown automation triggers on critical compliance/IAM anomalies) protects financial reporting hosts from unauthorized access |
+
+---
+
+## NIST SP 800-53 Rev 5
+
+| Control ID | Requirement | Implementation Evidence |
+|---|---|---|
+| AC-6 | Least Privilege | Dedicated AWS IAM execution roles grant minimal permissions to the Python poller running on EC2 or Lambda |
+| AC-17 | Remote Access | All API communication securely encrypted using HTTPS/TLS 1.2+ for both Okta and AWS regional service endpoints |
+| AU-2 | Event Logging | System log aggregation script collects, sanitizes, and centralizes log streams from Okta Tenant to AWS CloudWatch |
+| AU-14 | Session Audit | Logging script captures event telemetry, operational states, and response outcomes for downstream automation routines |
+| SC-28 | Protection of Information at Rest | AWS Systems Manager Parameter Store / Secrets Manager hosts Okta API tokens securely; encrypted at rest using KMS |
+| SI-2 | Flaw Remediation | Automated containment script automatically shuts down vulnerable, compromised, or unauthorized EC2 compute nodes upon receiving targeted alert events |
+
+---
+
+## ISO 27001:2022
+
+| Control | Requirement | Implementation Evidence |
+|---|---|---|
+| A.5.15 | Access control | Scoped Okta Read-Only Administrator tokens limit poller footprint; API key lifecycle managed programmatically |
+| A.8.15 | Logging | Continuous logging of administrative API consumption; operational events indexed inside AWS SIEM pipelines |
+| A.8.16 | Monitoring activities | Automated correlation engine maps Okta security events to AWS host alerts to identify brute-force or privilege escalation anomalies |
+| A.8.24 | Use of cryptography | Standard TLS library calls inside Python automation scripts enforce HTTPS validation for all endpoints |
+
+---
+
+## HIPAA Security Rule
+
+| Control | Requirement | Implementation Evidence |
+|---|---|---|
+| § 164.308(a)(1) | Security management process | Okta log aggregation provides systematic risk monitoring of access control modifications across active corporate domains |
+| § 164.312(a)(1) | Access control | Automated containment (EC2 shutdown script) halts hosts with active vulnerabilities or anomalous access profiles to protect backend services |
+| § 164.312(b) | Audit controls | Aggregated logs stored in CloudWatch provide a continuous, verifiable log record of user access, administrator actions, and resource access |
+
+---
+
+## Control Summary
+
+| Framework | Controls Mapped |
+|---|---|
+| PCI DSS v4.0 | 5 |
+| SOX ITGC | 3 |
+| NIST SP 800-53 r5 | 6 |
+| ISO 27001:2022 | 4 |
+| HIPAA Security Rule | 3 |
+| **Total** | **21** |
+
+---
+
+*All controls verified on RHEL 10, Python 3.11+, and AWS (us-east-1).*
