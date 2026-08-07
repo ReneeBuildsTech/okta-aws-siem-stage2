@@ -322,7 +322,7 @@ resource "aws_glue_catalog_table" "okta_siem_logs" {
     }
     columns {
       name = "actor"
-      type = "struct<login:string,displayName:string>"
+      type = "struct<login:string,displayName:string,alternateId:string>"
     }
     columns {
       name = "client"

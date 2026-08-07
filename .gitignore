@@ -10,3 +10,5 @@ lambda/**/*.zip
 
 # OS
 .DS_Store
+terraform.tfvars
+backend.hcl
