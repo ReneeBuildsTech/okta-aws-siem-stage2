@@ -54,6 +54,11 @@ variable "allowed_ssh_cidr" {
     DO NOT use 0.0.0.0/0.
   EOT
   type        = string
+  default     = ""
+  validation {
+    condition     = var.allowed_ssh_cidr != "" && can(cidrhost(var.allowed_ssh_cidr, 0)) && var.allowed_ssh_cidr != "0.0.0.0/0"
+    error_message = "allowed_ssh_cidr must be a valid, non-empty CIDR block and cannot be 0.0.0.0/0."
+  }
 }
 
 # ── Networking ───────────────────────────────────────────────────────────────
