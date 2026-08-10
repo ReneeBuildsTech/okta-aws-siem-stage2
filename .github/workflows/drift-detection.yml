@@ -27,14 +27,14 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Terraform Init
-        run: terraform init
+        run: terraform init -backend-config=backend.hcl
 
       - name: Terraform Plan — Drift Check
         id: drift
         run: |
           terraform plan \
             -var="allowed_ssh_cidr=${{ secrets.ALLOWED_SSH_CIDR }}" \
-            -var="key_name=your-ec2-key-pair-name" \
+            -var="key_name=${{ secrets.KEY_NAME }}" \
             -var="alert_email=${{ secrets.ALERT_EMAIL }}" \
             -var="ami_id=${{ secrets.AMI_ID }}" \
             -var="okta_domain=${{ secrets.OKTA_DOMAIN }}" \

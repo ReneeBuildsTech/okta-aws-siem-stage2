@@ -1,0 +1,41 @@
+{
+  "version": "0",
+  "id": "11111111-2222-3333-4444-555555555555",
+  "detail-type": "Okta Event",
+  "source": "aws.partner/okta.com",
+  "account": "123456789012",
+  "time": "2026-01-01T12:00:00Z",
+  "region": "us-east-1",
+  "resources": [],
+  "detail": {
+    "eventType": "user.session.start",
+    "actor": {
+      "id": "00u1a2b3c4d5e6f7g8h9",
+      "type": "User",
+      "alternateId": "test-user@example.com",
+      "displayName": "Test User",
+      "login": "test-user@example.com"
+    },
+    "outcome": {
+      "result": "FAILURE",
+      "reason": "INVALID_CREDENTIALS"
+    },
+    "client": {
+      "userAgent": {
+        "rawUserAgent": "Mozilla/5.0 (synthetic test fixture)",
+        "os": "Unknown",
+        "browser": "UNKNOWN"
+      },
+      "geographicalContext": {
+        "city": "Unknown",
+        "state": "Unknown",
+        "country": "Unknown"
+      },
+      "ipAddress": "203.0.113.42"
+    },
+    "displayMessage": "User login to Okta failed (synthetic test event)",
+    "eventId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    "published": "2026-01-01T12:00:00.000Z",
+    "severity": "WARN"
+  }
+}

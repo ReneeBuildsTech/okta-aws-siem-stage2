@@ -30,7 +30,7 @@ You will receive a response within **72 hours**. If the vulnerability is confirm
 | Control | Implementation |
 |---|---|
 | No secrets in source control | `terraform.tfvars` gitignored; all credentials in GitHub Actions secrets and AWS Secrets Manager |
-| IAM least privilege | All roles scoped to specific resource ARNs; no `*` on identity-based policies except where AWS requires it |
+| IAM least privilege | Roles scoped to a minimal set of actions; most statements target specific resource ARNs, though two `siem_responder` statements currently use a wildcard `Resource` — see Known Limitations |
 | IMDSv2 enforced | EC2 instance profile requires `http_tokens = required` |
 | Encryption at rest | AES256 on S3, EBS, and Terraform remote state |
 | Encryption in transit | TLS enforced on all Okta API and AWS SDK calls |
@@ -44,3 +44,4 @@ You will receive a response within **72 hours**. If the vulnerability is confirm
 
 - The Okta API token is injected via systemd `Environment=` directive on EC2 — stored in the service unit file. Rotation requires re-running the Ansible provisioning role or manually updating the unit file and reloading systemd.
 - QuickSight dashboard uses a shared service account (`DENYLIST_ENTRY_27`) — not per-user federated access. Acceptable for a single-operator portfolio project; production deployments should use IAM Identity Center federation.
+- `okta-siem-responder-role`'s `CloudWatchLogs` statement uses `Resource = "arn:aws:logs:*:*:*"` — this is not AWS-required; the poller role (`main.tf`) shows the properly-scoped pattern (a specific log-group ARN) that this statement should follow. Not yet fixed, since doing so requires a `terraform apply` against the live account. The `BedrockInvoke` statement's wildcard resource is closer to unavoidable given how `bedrock:InvokeModel` resource-level permissions work, but could still be tightened to a specific foundation-model ARN pattern.

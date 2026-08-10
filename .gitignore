@@ -8,6 +8,10 @@ terraform.tfvars
 # Lambda build artifacts
 lambda/**/*.zip
 
+# Python
+__pycache__/
+*.pyc
+
 # OS
 .DS_Store
 terraform.tfvars

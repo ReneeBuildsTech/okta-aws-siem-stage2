@@ -38,7 +38,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Lambda IAM `BedrockInvoke` resource broadened to `*` to support cross-region inference profile routing
 - EC2 security group SSH ingress locked from `0.0.0.0/0` to operator CIDR (`/32`)
 - EC2 root volume `delete_on_termination` corrected to `true`
-- SNS subscription endpoint corrected to `[operator-email]` (camelCase required by email routing)
+- SNS subscription endpoint corrected to the operator's alert email (camelCase required by email routing)
 - QuickSight S3 policy updated to include `s3:PutObject` on Athena results bucket
 
 ### Fixed
@@ -53,8 +53,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Security
 - EC2 serial console enabled temporarily for recovery then disabled (`SerialConsoleAccessEnabled: false`)
-- Rescue EC2 instance (`i-<redacted>`) terminated post-recovery
-- Lowercase SNS subscription (`[operator-email]`) left to auto-expire (3-day AWS TTL)
+- Rescue EC2 instance terminated post-recovery
+- Lowercase-variant SNS subscription left to auto-expire (3-day AWS TTL)
 - `terraform.tfvars` gitignored — all sensitive vars stored in GitHub Actions secrets
 - Bedrock EOL model (`claude-3-sonnet-20240229-v1:0`) decommissioned — replaced with active inference profile
 

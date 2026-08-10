@@ -31,9 +31,9 @@ variable "alert_email" {
 
 # ── EC2 / Compute ────────────────────────────────────────────────────────────
 variable "ami_id" {
-  type = string
-  description = "The AMI ID for the RHEL 10 instance"
-  default     = "ami-041a9f57d0026c465" 
+  type        = string
+  description = "The AMI ID for the Amazon Linux 2023 instance"
+  default     = "ami-041a9f57d0026c465"
 }
 
 variable "instance_type" {

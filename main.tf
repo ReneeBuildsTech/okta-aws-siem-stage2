@@ -431,7 +431,7 @@ resource "aws_security_group" "okta_poller" {
 resource "aws_instance" "okta_poller" {
   ami                    = var.ami_id
   instance_type          = var.instance_type
-  key_name               = "your-ec2-key-pair-name"
+  key_name               = var.key_name
   subnet_id              = var.subnet_id != "" ? var.subnet_id : data.aws_subnets.target.ids[0]
   vpc_security_group_ids = [aws_security_group.okta_poller.id]
   iam_instance_profile   = aws_iam_instance_profile.okta_poller.name
@@ -451,12 +451,12 @@ resource "aws_instance" "okta_poller" {
   metadata_options {
     http_tokens                 = "required"
     http_put_response_hop_limit = 1
-   }
+  }
 
   # Lifecycle Rule Addition
   lifecycle {
     ignore_changes = [key_name]
-  } 
+  }
 
 
 
@@ -543,12 +543,12 @@ resource "aws_s3_bucket_policy" "org_siem_logs" {
         Effect    = "Allow"
         Principal = { Service = "cloudtrail.amazonaws.com" }
         Action    = ["s3:GetBucketAcl", "s3:PutObject"]
-        Resource  = [
+        Resource = [
           aws_s3_bucket.org_siem_logs.arn,
           "${aws_s3_bucket.org_siem_logs.arn}/*"
         ]
       }
-      
+
     ]
   })
 }
@@ -626,15 +626,15 @@ resource "aws_iam_role_policy" "siem_responder" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "BedrockInvoke"
-        Effect = "Allow"
-        Action = ["bedrock:InvokeModel"]
+        Sid      = "BedrockInvoke"
+        Effect   = "Allow"
+        Action   = ["bedrock:InvokeModel"]
         Resource = "*"
       },
       {
-        Sid    = "SNSPublish"
-        Effect = "Allow"
-        Action = ["sns:Publish"]
+        Sid      = "SNSPublish"
+        Effect   = "Allow"
+        Action   = ["sns:Publish"]
         Resource = aws_sns_topic.siem_alerts.arn
       },
       {

@@ -1,8 +1,8 @@
 # ============================================================
 # providers.tf
 # Pin the AWS provider version and configure the default region.
-# Remote state backend block is commented out — uncomment once
-# you have an S3 bucket for state (recommended before Stage 3).
+# Remote state backend is configured in backend.tf (key/region) +
+# backend.hcl (bucket, gitignored — see backend.hcl.example).
 # ============================================================
 
 terraform {
@@ -14,17 +14,6 @@ terraform {
       version = "~> 5.0"
     }
   }
-
-  # ── Optional: Remote State (S3 + DynamoDB locking) ──────────────────────
-  # Uncomment and fill in values once your state bucket exists.
-  #
-  # backend "s3" {
-  #   bucket         = "YOUR-NAME-terraform-state"
-  #   key            = "okta-siem/stage2/terraform.tfstate"
-  #   region         = "us-east-1"
-  #   encrypt        = true
-  #   dynamodb_table = "terraform-state-lock"
-  # }
 }
 
 provider "aws" {

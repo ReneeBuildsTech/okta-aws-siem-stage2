@@ -1,7 +1,7 @@
 # Compliance Mapping — Okta-AWS SIEM Integration (Stage 2)
-## Okta System Log · AWS EventBridge · Python · AWS Lambda · EC2 Automation · TLS
+## Okta System Log · AWS EventBridge · AWS Lambda · Amazon Bedrock · CloudTrail · SNS
 
-This document maps every technical control implemented in the Okta-AWS SIEM Integration project to its corresponding requirement across industry compliance frameworks. Each control entry includes the framework, control identifier, requirement description, and the specific implementation evidence from this project.
+This document maps the compliance controls actually implemented in Stage 2 of the Okta-AWS SIEM pipeline to their corresponding requirement across industry compliance frameworks. Every row below maps to something that genuinely exists in `main.tf`/`lambda/siem-responder/lambda_function.py` — no aspirational or unimplemented capability is represented here. In particular: **Stage 2 does not perform automated remediation of any kind.** The `siem_responder` Lambda (triggered by an EventBridge rule on Okta failed-login events) invokes Bedrock for AI-assisted triage and publishes the result to SNS for a human to act on — it never modifies EC2 state, IAM policy, or any other AWS resource.
 
 ---
 
@@ -9,11 +9,11 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
-| Req 7.2.1 | Access to system components must be limited to only those individuals whose job requires such access | AWS IAM execution policies for Lambda restrict permissions strictly to targeted EC2 state changes and log writes (least-privilege write access to CloudWatch) |
-| Req 10.2.1 | Audit logs capture all access to system components | Okta System Log polling captures downstream application, user, and administrative events; stored within AWS CloudWatch Logs with immutable configuration |
-| Req 10.2.4 | Invalid logical access attempts are logged | Failed authentication attempts and suspicious security events captured via Okta API, parsed by the SIEM automation, and flagged for priority review |
-| Req 10.5.1 | Retain audit log history for at least 12 months | AWS CloudWatch log groups configured with specific retention policies; long-term archival offloaded to encrypted Amazon S3 buckets |
-| Req 12.3.3 | All cryptographic keys and certificates are documented and in use | API communication securely establishes session states over TLS 1.3 (HTTPS) to Okta developer endpoints and AWS service APIs |
+| Req 10.2.1 | Audit logs capture all access to system components | CloudTrail (`org_trail`) captures all API activity account-wide; Okta System Log events (via Stage 1) and CloudTrail events both land in the shared data lake |
+| Req 10.4.1 | Log review processes are performed daily | `drift-detection.yml` runs a scheduled daily Terraform plan; EventBridge triggers real-time review of Okta failed-login events as they occur, not on a batch schedule |
+| Req 10.4.1.1 | Automated mechanisms perform log reviews | EventBridge rule (`okta_failed_logins`) automatically routes matching events to the `siem_responder` Lambda for Bedrock-assisted triage — no manual trigger required |
+| Req 10.5 | Audit log history is retained and available for analysis | CloudTrail log file validation enabled; S3 lifecycle policy enforces 7-year retention |
+| Req 10.7.1 | Failures of critical security control systems are detected, alerted, and addressed | SNS publishes every triage result (including Bedrock's severity classification) for operator action |
 
 ---
 
@@ -21,9 +21,8 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
-| CC6.1 | Logical access security measures restrict access | API calls to Okta use OAuth 2.0 / scoped API tokens; local automation environment restricts access using private regional environment variables (`us-east-1`) |
-| CC7.2 | The entity monitors system components for anomalies | Automated Python engine polls Okta System Log API, parses JSON payloads for anomalous events, and forwards them to AWS CloudWatch for alerting |
-| Section 404 | Management assessment of internal controls over financial reporting | Automated infrastructure remediation (EC2 shutdown automation triggers on critical compliance/IAM anomalies) protects financial reporting hosts from unauthorized access |
+| CC7.2 | The entity monitors system components for anomalies | CloudTrail Insights monitors `ApiCallRateInsight` deviations across all regions |
+| CC8.1 | Changes to infrastructure are authorized and tested before deployment | GitOps enforcement — all Terraform changes flow through PR validation (`pr-validation.yml`) before reaching `main`; daily drift detection surfaces any out-of-band manual change |
 
 ---
 
@@ -31,12 +30,13 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
-| AC-6 | Least Privilege | Dedicated AWS IAM execution roles grant minimal permissions to the Python poller running on EC2 or Lambda |
-| AC-17 | Remote Access | All API communication securely encrypted using HTTPS/TLS 1.2+ for both Okta and AWS regional service endpoints |
-| AU-2 | Event Logging | System log aggregation script collects, sanitizes, and centralizes log streams from Okta Tenant to AWS CloudWatch |
-| AU-14 | Session Audit | Logging script captures event telemetry, operational states, and response outcomes for downstream automation routines |
-| SC-28 | Protection of Information at Rest | AWS Systems Manager Parameter Store / Secrets Manager hosts Okta API tokens securely; encrypted at rest using KMS |
-| SI-2 | Flaw Remediation | Automated containment script automatically shuts down vulnerable, compromised, or unauthorized EC2 compute nodes upon receiving targeted alert events |
+| AC-6 | Least Privilege | `okta-siem-responder-role` scoped to exactly three action categories (Bedrock invoke, SNS publish, CloudWatch Logs) — no permissions beyond what the Lambda's own code path uses. **Known gap:** the `BedrockInvoke` and `CloudWatchLogs` statements both use a wildcard `Resource`, and the CloudWatch Logs one is not AWS-required (see SECURITY.md's Known Limitations for the specific fix) |
+| SC-8 | Transmission Confidentiality and Integrity | All API communication (Okta, Bedrock, SNS, CloudTrail) encrypted via TLS 1.2+ |
+| SC-18 | Mobile Code / SC generally | IMDSv2 enforced on the Stage 1 poller instance this stage builds on (`http_tokens = required`) |
+| SI-2 | Flaw Remediation | Daily scheduled drift detection catches configuration flaws before they compound |
+| SI-4 | System Monitoring | CloudTrail Insights automatically detects anomalous API call-rate patterns account-wide |
+| AU-2 | Event Logging | Okta System Log events (Stage 1) and CloudTrail events (Stage 2) both flow into the shared, queryable data lake |
+| AU-11 | Audit Record Retention | 7-year S3 lifecycle policy on CloudTrail and SIEM log storage |
 
 ---
 
@@ -44,10 +44,10 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control | Requirement | Implementation Evidence |
 |---|---|---|
-| A.5.15 | Access control | Scoped Okta Read-Only Administrator tokens limit poller footprint; API key lifecycle managed programmatically |
-| A.8.15 | Logging | Continuous logging of administrative API consumption; operational events indexed inside AWS SIEM pipelines |
-| A.8.16 | Monitoring activities | Automated correlation engine maps Okta security events to AWS host alerts to identify brute-force or privilege escalation anomalies |
-| A.8.24 | Use of cryptography | Standard TLS library calls inside Python automation scripts enforce HTTPS validation for all endpoints |
+| A.5.16 | Identity management | `okta-siem-responder-role` is a dedicated, single-purpose IAM role — not shared with any other Lambda or service |
+| A.8.15 | Logging | CloudTrail account-wide + Okta System Log via Stage 1, unified in one data lake |
+| A.8.16 | Monitoring activities | CloudTrail Insights + EventBridge-triggered Bedrock triage on every matching Okta failed-login event |
+| A.8.24 | Use of cryptography | TLS for all API communication; encryption at rest on CloudTrail/SIEM log storage |
 
 ---
 
@@ -55,9 +55,9 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 
 | Control | Requirement | Implementation Evidence |
 |---|---|---|
-| § 164.308(a)(1) | Security management process | Okta log aggregation provides systematic risk monitoring of access control modifications across active corporate domains |
-| § 164.312(a)(1) | Access control | Automated containment (EC2 shutdown script) halts hosts with active vulnerabilities or anomalous access profiles to protect backend services |
-| § 164.312(b) | Audit controls | Aggregated logs stored in CloudWatch provide a continuous, verifiable log record of user access, administrator actions, and resource access |
+| § 164.308(a)(1) | Security management process | CloudTrail Insights + daily drift detection provide systematic, automated risk monitoring |
+| § 164.312(b) | Audit controls | CloudTrail + Okta System Log together provide a continuous, verifiable record of account activity and identity events |
+| § 164.312(e)(1) | Transmission security | TLS enforced for all API communication |
 
 ---
 
@@ -66,12 +66,24 @@ This document maps every technical control implemented in the Okta-AWS SIEM Inte
 | Framework | Controls Mapped |
 |---|---|
 | PCI DSS v4.0 | 5 |
-| SOX ITGC | 3 |
-| NIST SP 800-53 r5 | 6 |
+| SOX ITGC | 2 |
+| NIST SP 800-53 r5 | 7 |
 | ISO 27001:2022 | 4 |
 | HIPAA Security Rule | 3 |
 | **Total** | **21** |
 
 ---
 
-*All controls verified on RHEL 10, Python 3.11+, and AWS (us-east-1).*
+## What Stage 2 explicitly does not do
+
+Listed here so this document can't be mistaken for a broader capability set than what's actually deployed:
+
+- No automated remediation of any kind — no EC2 shutdown, no account lockout, no network isolation, no IAM policy modification. The `siem_responder` Lambda's only side effects are a Bedrock API call and an SNS publish.
+- No cross-account or cross-region containment action.
+- Bedrock's output is advisory only — a human reads the SNS alert and decides what to do.
+
+See README's "Threat Model" and "Detection boundary" sections for the full scope statement, and SECURITY.md for the currently-open IAM wildcard gap.
+
+---
+
+*All controls implemented and verified on Amazon Linux 2023, Python 3.12 (Lambda runtime), and AWS (us-east-1).*

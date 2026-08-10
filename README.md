@@ -1,115 +1,213 @@
-# Okta AWS SIEM — Stage 2: Threat Detection & Automation
+# P3 — Okta AWS SIEM: Threat Detection & Automated Response
 
-> **This repository is Stage 2 of a multi-stage SIEM pipeline.**
-> Stage 1 (ingestion foundation) lives at [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem).
-> Stage 2 extends that foundation with real-time threat detection, AI-enriched alerting, compliance audit trails, and a fully automated CI/CD deployment pipeline.
+> **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
+> Previous: [P2 — PAM Simulation](https://github.com/ReneeBuildsTech/pam-sim) · Next: [P4 — IAM Auditor AI](https://github.com/ReneeBuildsTech/iam-auditor-ai)
+> Stage 1 (ingestion foundation) lives at [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem). Stage 2 transforms that passive pipeline into an active threat detection and automated response system — and establishes the shared data lake consumed by P4 and both GRC projects.
 
 ---
 
 ## Portfolio Summary
 
-This stage transforms a passive log ingestion pipeline into an active threat detection and automated response system. New capabilities introduced:
+A passive log ingestion pipeline is a compliance checkbox. P3 Stage 2 makes it operational: Okta authentication failure events route through Amazon EventBridge to a Lambda responder that invokes Amazon Bedrock for real-time AI threat triage, publishes enriched SOC alerts to SNS, and writes to a shared S3 data lake that feeds Athena cross-project correlation and a QuickSight SOC dashboard. AWS CloudTrail with Insights anomaly detection runs in parallel, capturing API-plane activity across all regions. A full GitOps CI/CD pipeline via GitHub Actions ensures every infrastructure change is peer-reviewed and drift-detected daily.
 
-- **Real-time event routing** via Amazon EventBridge
-- **AI-enriched SOC alerts** via AWS Lambda + Amazon Bedrock (Claude Sonnet 4.6)
-- **Org-level audit trail** via AWS CloudTrail with Insights anomaly detection
-- **Long-term log archival** via S3 Glacier IR lifecycle (90-day transition, 7-year retention)
-- **SOC dashboard** via Amazon QuickSight connected to Athena
-- **Full GitOps CI/CD pipeline** via GitHub Actions + EC2 self-hosted runner
+**Key capabilities:**
+- **Real-time event routing** — EventBridge rule triggers on Okta `user.session.start` FAILURE events; zero polling latency
+- **AI-enriched SOC alerts** — Lambda invokes Bedrock (Claude Sonnet 4.6) to generate Severity, Summary, and Recommended Action per event
+- **Org-level audit trail** — CloudTrail multi-region trail with `ApiCallRateInsight` anomaly detection
+- **Long-term log archival** — S3 Glacier IR lifecycle; 90-day transition, 7-year retention; satisfies PCI DSS Req 10.7.1
+- **SOC dashboard** — QuickSight connected to Athena; visualizes event types, actors, and outcomes across Okta and CloudTrail streams
+- **Full GitOps CI/CD** — GitHub Actions push-triggered Terraform apply; PR validation; daily drift detection
+
+---
+
+## Threat Model
+
+**Adversary:** An external attacker conducting credential stuffing or password spray against Okta-federated CDE accounts, or an insider making unauthorized API calls that deviate from established usage baselines.
+
+**Attack vectors addressed:**
+- Repeated Okta authentication failures indicating credential attack against CDE-scoped identities
+- API call rate anomalies in CloudTrail indicating reconnaissance, data exfiltration, or automated exploitation
+
+**Detection boundary:** P3 detects and enriches authentication failure events and API anomalies in near real-time. It publishes AI-classified alerts to SNS and surfaces findings in QuickSight. It does not block authentication attempts or terminate sessions — response actions are recommended by Bedrock and executed by a human operator.
+
+**Out of scope:** IAM policy risk scoring (P4), configuration drift detection (GRC P2), and identity certification (GRC P1). Cross-domain correlation across all four signal sources is available via shared Athena layer.
+
+---
+
+## Simulated Environment Scope
+
+> **CDE Boundary Definition** *(PCI DSS Req 12.5.2)*
+
+| Scope Element | Simulated Value | Production Equivalent |
+|---|---|---|
+| Identity provider | Okta developer tenant | Okta production org scoped to CDE workforce identities |
+| Event source | Okta System Log API — `user.session.start` failures | Full Okta event stream including MFA, admin, and lifecycle events |
+| API audit scope | CloudTrail multi-region trail — all API actions | CloudTrail Organization trail scoped to CDE-account SCP boundary |
+| Network boundary | EC2 poller (AL2023) + Lambda in us-east-1 | VPC-isolated Lambda with PrivateLink to Okta and CloudTrail endpoints |
+| IAM boundary | `okta-siem-responder-role` — Bedrock + SNS + CloudWatch Logs | Production least-privilege role with permission boundary |
+| Data lake | Shared `org-siem-logs` S3 bucket — Hive-partitioned | Dedicated SIEM bucket with S3 Object Lock + cross-region replication |
+
+**Mock data:** Stage 1 Okta poller runs against a live Okta developer tenant. For local testing without live Okta events, synthesize test payloads matching the `user.session.start` EventBridge schema and invoke Lambda directly via AWS CLI.
+
+```bash
+# Invoke Lambda with synthetic Okta failure event for local testing
+aws lambda invoke \
+  --function-name okta-siem-responder \
+  --payload file://tests/fixtures/okta_failure_event.json \
+  --cli-binary-format raw-in-base64-out \
+  response.json && cat response.json
+```
 
 ---
 
 ## Operational Architecture
 
 ```
-[Okta API Plane] ──(HTTPS Poll / 5min systemd Timer)──> [EC2 Agent: okta_poller.py]
+[Okta API Plane] ──(HTTPS Poll / 60s systemd service)──► [EC2 Agent: okta_poller.py]
                                                                     │
                                                          (PutRecordBatch)
                                                                     ▼
-[S3 Data Lake] <──(Hive Partitions)── [Kinesis Firehose] <── [DynamoDB Cursor State]
+[S3 Data Lake] ◄──(Hive Partitions)── [Kinesis Firehose] ◄── [DynamoDB Cursor State]
        │
-       ├──> [Glue Data Catalog] ──> [Athena Workgroup] ──> [QuickSight SOC Dashboard]
+       ├──► [Glue Data Catalog] ──► [Athena Workgroup] ──► [QuickSight SOC Dashboard]
        │
-       └──> [CloudTrail Org Trail] ──(Insights)──> [S3: source=cloudtrail/]
+       └──► [CloudTrail Org Trail] ──(Insights)──► [S3: source=cloudtrail/]
                                                                     │
-[EventBridge Rule] ──(Okta Failed Login)──> [Lambda: okta-siem-responder]
+[EventBridge Rule] ──(Okta Failed Login)──► [Lambda: okta-siem-responder]
                                                                     │
                                                          (InvokeModel)
                                                                     ▼
-                                                     [Amazon Bedrock: Claude Sonnet 4.6]
+                                                  [Amazon Bedrock: Claude Sonnet 4.6]
                                                                     │
-                                                            (AI Threat Analysis)
+                                                       (AI Threat Analysis)
                                                                     ▼
-                                                         [SNS: okta-siem-alerts]
+                                                      [SNS: okta-siem-alerts]
                                                                     │
                                                                     ▼
-                                                       [SOC Email: [operator-email]]
+                                                     [SOC Operator Email Alert]
+
+Cross-project consumers of shared data lake:
+  P4 IAM Auditor ──► iam_audit_logs (Glue)
+  SC-300 Entra ID PIM ──► entra_pim_events (Glue) [in progress]
 ```
+
+> GRC P2 (Compliance Monitor) is on the same shared AWS account but has no verified Athena join against `okta_siem_logs` today — its own compliance data lives in a local SQLite table (`compliance_findings`), which is not a Glue table.
+
+Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12 · SI-4
 
 ---
 
 ## Stage 2 Components
 
-- **EventBridge Rule** — Routes Okta `user.session.start` FAILURE events to Lambda in real time.
-- **Lambda Responder** — Python 3.12 function invoking Amazon Bedrock to generate AI threat assessments (Severity, Summary, Recommended Action) and publishing results to SNS.
-- **Amazon Bedrock** — Claude Sonnet 4.6 via cross-region inference profile (`us.anthropic.claude-sonnet-4-6`) for SOC-grade event triage.
-- **AWS CloudTrail** — Multi-region trail with `ApiCallRateInsight` anomaly detection writing to the existing S3 data lake under `source=cloudtrail/`.
-- **S3 Lifecycle Policy** — Automated Glacier IR transition at 90 days; hard expiry at 2,555 days (7 years) for compliance retention.
-- **S3 Bucket Policy** — Consolidated policy permitting Firehose delivery and CloudTrail writes to the shared data lake bucket.
-- **QuickSight Dashboard** — Athena-connected SOC dashboard (`okta-siem-athena` dataset) visualizing event types, actors, and outcomes.
-- **GitHub Actions CI/CD** — Push-triggered pipeline running `terraform init → plan → apply` on the EC2 self-hosted runner (`okta-siem` label).
-- **EC2 Self-Hosted Runner** — GitHub Actions runner registered as a `systemd` service on the existing poller EC2 instance.
-- **PR Validation Workflow** — Format check, validate, and plan on every pull request targeting `main`.
-- **Drift Detection Workflow** — Scheduled daily `terraform plan` to surface out-of-band infrastructure changes.
+- **EventBridge Rule** — routes Okta `user.session.start` FAILURE events to Lambda in real time; pattern-matched on `source: okta` and failure outcome.
+- **Lambda Responder** (`lambda/siem-responder/lambda_function.py`) — Python 3.12 function; invokes Bedrock to generate AI threat assessments (Severity, Summary, Recommended Action); publishes enriched alert to SNS; logs execution to CloudWatch.
+- **Amazon Bedrock** — Claude Sonnet 4.6 via cross-region inference profile (`us.anthropic.claude-sonnet-4-6`); SOC-grade event triage with structured JSON output.
+- **AWS CloudTrail** — multi-region trail with `ApiCallRateInsight` anomaly detection; writes to shared S3 data lake under `source=cloudtrail/`.
+- **S3 Lifecycle Policy** — Glacier IR transition at 90 days; hard expiry at 2,555 days (7 years) for PCI DSS Req 10.7.1 and NIST AU-11 compliance.
+- **S3 Bucket Policy** — consolidated policy permitting Firehose delivery and CloudTrail writes to shared data lake bucket.
+- **QuickSight Dashboard** — Athena-connected SOC dashboard (`okta-siem-athena` dataset); visualizes event types, actors, and outcomes across Okta and CloudTrail streams.
+- **GitHub Actions CI/CD** — push-triggered `terraform init → plan → apply` on EC2 self-hosted runner (`okta-siem` label).
+- **EC2 Self-Hosted Runner** — GitHub Actions runner registered as `systemd` service on existing poller EC2 instance.
+- **PR Validation Workflow** — format check, validate, and plan on every pull request targeting `main`.
+- **Drift Detection Workflow** — scheduled daily `terraform plan` surfaces out-of-band infrastructure changes; maps to PCI DSS Req 10.4.1.
 
 ---
 
 ## Technology Stack
 
-| Layer | Technology |
-|---|---|
-| Language | Python 3.12 |
-| IaC | Terraform >= 1.7.0, AWS Provider ~> 5.0 |
-| Compute | AWS EC2 (AL2023), systemd, GitHub Actions self-hosted runner |
-| AI / ML | Amazon Bedrock — Claude Sonnet 4.6 (`us.anthropic.claude-sonnet-4-6`) |
-| Event Routing | Amazon EventBridge |
-| Serverless Compute | AWS Lambda (Python 3.12) |
-| Audit Trail | AWS CloudTrail (multi-region, Insights enabled) |
-| Analytics | Amazon Athena, AWS Glue, Amazon QuickSight |
-| Alerting | Amazon SNS (email subscription) |
-| Archival | Amazon S3 Glacier IR (90-day lifecycle) |
-| CI/CD | GitHub Actions, EC2 self-hosted runner |
-| Secrets | AWS Secrets Manager, SSM Parameter Store |
-| Source Control | Git, GitHub |
+| Layer | Technology | Justification |
+|---|---|---|
+| Language | Python 3.12 | Lambda runtime alignment; type hint support for structured event parsing |
+| IaC | Terraform >= 1.7.0 | Declarative infrastructure; state-tracked for drift detection via scheduled plan |
+| Compute | AWS EC2 (AL2023) + systemd | Persistent poller process; systemd service provides 60s poll cadence without cron gaps |
+| AI / ML | Amazon Bedrock — Claude Sonnet 4.6 | Structured SOC triage with Severity/Summary/Action output; cross-region inference for resilience |
+| Event routing | Amazon EventBridge | Native AWS event bus; zero-latency routing from Okta failure signal to Lambda responder |
+| Serverless compute | AWS Lambda (Python 3.12) | Stateless responder; scales to event volume without EC2 management overhead |
+| Audit trail | AWS CloudTrail (multi-region, Insights) | API-plane coverage across all regions; Insights provides statistical anomaly baseline |
+| Analytics | Amazon Athena + AWS Glue + QuickSight | Federated SQL across all platform log sources; shared catalog reused by P4 |
+| Alerting | Amazon SNS | Shared topic reused across P4, GRC P1, GRC P2 — single operator subscription |
+| Archival | S3 Glacier IR (90-day lifecycle) | Cost-optimized long-term retention; hard expiry enforces 7-year compliance window |
+| CI/CD | GitHub Actions + EC2 self-hosted runner | GitOps enforcement; PR gate prevents unreviewed infrastructure changes reaching main |
+| Secrets | AWS Secrets Manager + SSM Parameter Store | Runtime secret injection; no credentials in Lambda environment variables or source control |
+
+> **Enterprise equivalent:** This pipeline replicates the detection and enrichment layer of a commercial SIEM (Splunk ES, Microsoft Sentinel) — event ingestion, AI-assisted triage, and SOC alerting — built on native AWS services with Bedrock replacing static correlation rules.
 
 ---
 
-## Compliance & Security Controls — Stage 2 Additions
+## Compliance & Security Controls
 
-| Control | Implementation |
-|---|---|
-| Anomaly Detection | CloudTrail Insights monitors `ApiCallRateInsight` deviations across all regions |
-| AI-Assisted Triage | Bedrock enriches every alert with severity classification and recommended action |
-| Audit Trail Integrity | CloudTrail log file validation enabled; immutable S3 delivery with versioning |
-| Long-Term Retention | 7-year S3 lifecycle enforces PCI DSS Requirement 10.7 and NIST AU-11 |
-| GitOps Enforcement | All infrastructure changes flow through PR validation before reaching `main` |
-| Drift Detection | Scheduled Terraform plan surfaces unauthorized manual changes daily |
-| Least Privilege (Lambda) | `okta-siem-responder-role` scoped to Bedrock, SNS, and CloudWatch Logs only |
-| IMDSv2 Enforced | Runner EC2 instance retains `http_tokens = required` from Stage 1 |
+| Control | Implementation | File | Framework |
+|---|---|---|---|
+| Anomaly detection | CloudTrail Insights monitors `ApiCallRateInsight` deviations across all regions | `main.tf` | NIST SP 800-53 SI-4 |
+| AI-assisted triage | Bedrock enriches every alert with severity classification and recommended action | `lambda_function.py` | NIST CSF DE.AE-2 |
+| Audit trail integrity | CloudTrail log file validation enabled; immutable S3 delivery with versioning | `main.tf` | PCI DSS Req 10.5 |
+| Long-term retention | 7-year S3 lifecycle enforces PCI DSS Req 10.7.1 and NIST AU-11 | `main.tf` | PCI DSS Req 10.7.1 |
+| GitOps enforcement | All infrastructure changes flow through PR validation before reaching `main` | `.github/workflows/` | PCI DSS Req 10.4.1 |
+| Drift detection | Scheduled daily Terraform plan surfaces unauthorized manual changes | `drift-detection.yml` | PCI DSS Req 10.4.1 |
+| Least privilege (Lambda) | `okta-siem-responder-role` scoped to Bedrock, SNS, and CloudWatch Logs only | `main.tf` | NIST SP 800-53 AC-6 |
+| IMDSv2 enforced | Runner EC2 instance retains `http_tokens = required` from Stage 1 | `main.tf` | NIST SP 800-53 SC-18 |
+| No secrets in source control | Okta API token and AWS credentials in Secrets Manager and GitHub Actions secrets | `.gitignore` | General hygiene |
 
 ---
 
 ## Regulatory Framework Alignment
 
-| Framework | Control | Stage 2 Mapping |
+| Framework | Control ID | Control Name | Implementation |
+|---|---|---|---|
+| **PCI DSS v4.0** | Req 10.4.1 | Log review process | Daily drift detection workflow validates infrastructure integrity; EventBridge enables continuous log review |
+| | Req 10.5 | Audit log protection | CloudTrail log file validation enabled; S3 versioning prevents overwrite |
+| | Req 10.7.1 | Log retention | S3 lifecycle enforces 7-year retention with Glacier IR cost optimization |
+| **NIST SP 800-53 r5** | AU-6 | Audit Review | QuickSight dashboard enables continuous SOC visibility into Okta event streams |
+| | AU-12 | Audit Generation | CloudTrail captures all API-plane actions across all regions with integrity validation |
+| | AU-11 | Audit Record Retention | S3 lifecycle policy enforces 7-year retention with automated Glacier IR tiering |
+| | SI-4 | System Monitoring | EventBridge + Lambda provides automated real-time anomaly response |
+| | AC-6 | Least Privilege | `okta-siem-responder-role` scoped to minimum required actions |
+| **SOC 2 (TSC)** | CC7.2 | Anomaly Detection | Bedrock-enriched alerts provide AI-classified severity on every detected failure event |
+| | CC8.1 | Change Management | PR validation workflow enforces peer review before any infrastructure change applies |
+
+> **QSA Evidence Pointer:** Primary audit artifacts for this project:
+> - S3 `source=cloudtrail/` prefix — immutable API-plane audit trail with log file validation hashes
+> - S3 `source=okta/` prefix — Hive-partitioned Okta event stream with DynamoDB cursor continuity proof
+> - CloudWatch Logs → `okta-siem-responder` log group — Lambda execution record per EventBridge trigger
+> - Terraform state — infrastructure-as-code proof that all resources match declared configuration
+> - GitHub Actions run history — PR approval chain for every infrastructure change
+
+---
+
+## v1 → v2 Architectural Hardening
+
+| Vector | Stage 1 (Passive) | Stage 2 (Active) |
 |---|---|---|
-| **NIST SP 800-53 r5** | AU-6 (Audit Review) | QuickSight dashboard enables continuous SOC visibility into Okta event streams |
-| | AU-12 (Audit Generation) | CloudTrail captures all API-plane actions across all regions with integrity validation |
-| | SI-4 (System Monitoring) | EventBridge + Lambda provides automated real-time anomaly response |
-| **PCI DSS v4.0** | Req 10.4.1 | Daily drift detection workflow validates infrastructure hasn't been tampered with |
-| | Req 10.7.1 | S3 lifecycle enforces 7-year audit log retention with Glacier IR cost optimization |
-| **SOC 2 (TSC)** | CC7.2 (Anomaly Detection) | Bedrock-enriched alerts provide AI-classified severity on every detected failure event |
-| | CC8.1 (Change Management) | PR validation workflow enforces peer review before any infrastructure change applies |
+| Detection posture | Passive ingestion only | Real-time EventBridge → Lambda response |
+| Alert enrichment | Raw log storage | AI-classified Severity + Recommended Action per event |
+| API audit coverage | Okta events only | CloudTrail multi-region + Okta unified in shared data lake |
+| Infrastructure management | Manual AWS console | GitOps CI/CD — all changes PR-gated and drift-detected |
+| Log retention | No lifecycle policy | 7-year Glacier IR lifecycle — PCI DSS Req 10.7.1 compliant |
+| Anomaly detection | None | CloudTrail Insights `ApiCallRateInsight` baseline |
+
+---
+
+## Known Limitations & Production Delta
+
+| Limitation | Current State | Production Remediation |
+|---|---|---|
+| Automated response | Bedrock recommendations are advisory — no automated session termination or account lock | Integrate Okta API to suspend accounts on CRITICAL Bedrock verdict; Lambda Step Functions orchestrate response |
+| Okta event coverage | `user.session.start` failures only | Full Okta System Log stream — MFA bypass attempts, admin privilege changes, lifecycle events |
+| CloudTrail scope | All API actions in lab account | Organization trail scoped to CDE-account SCP boundary; separate trail per account in AWS Organizations |
+| Lambda cold start | No provisioned concurrency | Provisioned concurrency on `okta-siem-responder` for sub-second response to authentication attacks |
+| QuickSight auth | Dashboard accessible to any QuickSight user in account | Row-level security on `okta-siem-athena` dataset scoped to SOC analyst group |
+| S3 Object Lock | Versioning only — no WORM enforcement | S3 Object Lock in Compliance mode on dedicated SIEM bucket for Req 10.5 |
+
+---
+
+## AI Security Forward-Link
+
+P3 generates two high-value signal streams: structured Okta authentication failure events and CloudTrail API anomaly baselines. In a future iteration, these feed an **AI-assisted behavioral threat detection layer** that:
+- Builds **per-identity authentication baselines** — flagging deviations in login time, location, device, and failure rate as anomaly scores rather than binary pass/fail
+- Enables **multi-signal correlation** via Athena joins: Okta auth failures surfaced alongside IAM escalation paths (P4) and Config drift events (GRC P2) on the same identity within a time window — the foundation of a graph-based threat model
+- Produces **labeled attack sequence data** (credential stuffing → privilege escalation → config change) as training input for a kill-chain classifier
+
+*Platform trajectory: GRC Engineering → Cloud Security Engineering → AI Security Engineering*
 
 ---
 
@@ -127,21 +225,60 @@ This stage transforms a passive log ingestion pipeline into an active threat det
 ## Deployment
 
 ```bash
-# 1. Clone the repo
+# 1. Clone
 git clone https://github.com/ReneeBuildsTech/project-3-okta-siem-stage2.git
 cd project-3-okta-siem-stage2
 
-# 2. Copy and populate the vars file
+# 2. Copy and populate vars
 cp terraform.tfvars.example terraform.tfvars
-# Edit terraform.tfvars with your values
+# Required vars: aws_region, okta_api_token (via Secrets Manager),
+#                s3_data_lake_bucket, sns_topic_arn
+
+# 2b. Copy and populate the backend config (bucket name is
+#     account-specific, so it's gitignored -- see backend.hcl.example)
+cp backend.hcl.example backend.hcl
+# Set bucket to your own Terraform state bucket
 
 # 3. Initialize and apply
-terraform init
+terraform init -backend-config=backend.hcl
 terraform plan
 terraform apply
 ```
 
-> **Note:** All sensitive values (`OKTA_API_TOKEN`, AWS credentials) must be stored in GitHub Actions secrets and AWS Secrets Manager. Never commit `terraform.tfvars` — it is gitignored.
+> **Note:** `OKTA_API_TOKEN` and AWS credentials must be stored in GitHub Actions secrets and AWS Secrets Manager. Never commit `terraform.tfvars` or `backend.hcl` — both are gitignored. CI runs on a persistent self-hosted runner, so `backend.hcl` must exist on that runner's filesystem before the workflows below will succeed -- it is not generated automatically.
+
+---
+
+## Verification
+
+```bash
+# Verify Terraform state is clean
+terraform plan -detailed-exitcode
+# Exit code 0 = no drift
+
+# Verify Lambda deployed and active
+aws lambda get-function \
+  --function-name okta-siem-responder \
+  --query "Configuration.State" --output text
+
+# Verify EventBridge rule enabled
+aws events describe-rule \
+  --name okta-failed-login-rule \
+  --query "State" --output text
+
+# Verify CloudTrail Insights enabled
+aws cloudtrail describe-trails \
+  --query "trailList[?HasInsightSelectors==\`true\`].Name"
+
+# Synthetic Lambda invocation test
+aws lambda invoke \
+  --function-name okta-siem-responder \
+  --payload file://tests/fixtures/okta_failure_event.json \
+  --cli-binary-format raw-in-base64-out \
+  response.json && cat response.json
+
+# Verify SNS alert fired — check operator email for AI-enriched alert
+```
 
 ---
 
@@ -154,22 +291,31 @@ project-3-okta-siem-stage2/
 ├── outputs.tf                       # Stack output values
 ├── backend.tf                       # S3 remote state configuration
 ├── providers.tf                     # AWS provider version constraints
-├── terraform.tfvars.example         # Safe variable template (no secrets)
+├── terraform.tfvars.example         # Safe variable template — no secrets
 ├── lambda/
 │   └── siem-responder/
 │       ├── lambda_function.py       # Bedrock + SNS responder
 │       └── siem-responder.zip       # Deployment package
+├── tests/
+│   └── fixtures/
+│       └── okta_failure_event.json  # Synthetic EventBridge payload for Lambda testing
 └── .github/
     └── workflows/
         ├── deploy.yml               # Push-triggered Terraform apply
         ├── pr-validation.yml        # PR-gated format + validate + plan
-        └── drift-detection.yml      # Scheduled daily drift check
+        └── drift-detection.yml      # Scheduled daily drift detection
 ```
 
 ---
 
-## Related
+## Related Projects
 
-- **Stage 1 — Ingestion Foundation:** [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem)
-- **Author:** [ReneeBuildsTech.com](https://reneebuilds.com)
+| Project | Repo | Relationship |
+|---|---|---|
+| P3 Stage 1 — Ingestion Foundation | [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) | Upstream — provides EC2 poller, Kinesis Firehose, S3 data lake, and DynamoDB cursor state |
+| P4 — IAM Auditor AI | [ReneeBuildsTech/iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai) | Downstream consumer — ships IAM audit findings into shared S3 data lake and Glue catalog |
+| GRC P2 — Compliance Monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
+| SC-300 — Multi-Cloud Identity Governance | In progress | Will add Entra ID PIM events to shared Glue catalog as `entra_pim_events` table |
+
+- **Author:** [ReneeBuilds.com](https://reneebuilds.com)
 - **License:** [MIT](LICENSE.md)
