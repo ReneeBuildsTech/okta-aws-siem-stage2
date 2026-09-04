@@ -458,6 +458,15 @@ resource "aws_instance" "okta_poller" {
     ignore_changes = [key_name]
   }
 
+  # Cost-audit tagging pass (2026-09-04). AutoShutdown=false, not true —
+  # this is the continuous okta-siem log poller; a nightly/weekend
+  # scheduled stop (Step 5's auto-shutdown module) would create real gaps
+  # in log ingestion, so it's explicitly excluded from that automation.
+  tags = {
+    Environment  = "dev"
+    AutoShutdown = "false"
+  }
+
 
 
   root_block_device {
