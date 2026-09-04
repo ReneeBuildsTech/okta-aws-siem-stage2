@@ -601,6 +601,46 @@ resource "aws_s3_bucket_lifecycle_configuration" "org_siem_logs" {
   }
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "athena_results" {
+  bucket = aws_s3_bucket.athena_results.id
+
+  rule {
+    id     = "athena-scratch-results-expiry"
+    status = "Enabled"
+
+    filter { prefix = "" }
+
+    expiration {
+      days = 30
+    }
+  }
+}
+
+# Terraform state bucket lifecycle (cost audit, 2026-09-04) — this project's
+# own backend.tf/backend.hcl bucket, a bootstrap resource that predates this
+# state, referenced via a data source rather than an aws_s3_bucket resource
+# for the same chicken-and-egg reason as elsewhere in this file. Versioning
+# is confirmed Enabled (live-checked), so this only expires OLD noncurrent
+# versions after 90 days — the current/live state object is never touched.
+data "aws_s3_bucket" "tfstate" {
+  bucket = "okta-siem-terraform-state-${data.aws_caller_identity.current.account_id}"
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "tfstate" {
+  bucket = data.aws_s3_bucket.tfstate.id
+
+  rule {
+    id     = "expire-old-state-versions"
+    status = "Enabled"
+
+    filter { prefix = "" }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+  }
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 16. IAM — Lambda Execution Role
 # ─────────────────────────────────────────────────────────────────────────────
