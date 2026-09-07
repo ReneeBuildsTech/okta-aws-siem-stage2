@@ -226,8 +226,8 @@ P3 generates two high-value signal streams: structured Okta authentication failu
 
 ```bash
 # 1. Clone
-git clone https://github.com/ReneeBuildsTech/project-3-okta-siem-stage2.git
-cd project-3-okta-siem-stage2
+git clone https://github.com/ReneeBuildsTech/okta-aws-siem-stage2.git
+cd okta-aws-siem-stage2
 
 # 2. Copy and populate vars
 cp terraform.tfvars.example terraform.tfvars
@@ -285,7 +285,7 @@ aws lambda invoke \
 ## Repository Structure
 
 ```
-project-3-okta-siem-stage2/
+okta-aws-siem-stage2/
 ├── main.tf                          # All Stage 2 AWS resource definitions
 ├── variables.tf                     # Input variable declarations
 ├── outputs.tf                       # Stack output values

@@ -34,8 +34,8 @@ This is a portfolio project maintained by a single operator. External contributi
 ## Local Setup
 
 ```bash
-git clone https://github.com/ReneeBuildsTech/project-3-okta-siem-stage2.git
-cd project-3-okta-siem-stage2
+git clone https://github.com/ReneeBuildsTech/okta-aws-siem-stage2.git
+cd okta-aws-siem-stage2
 cp terraform.tfvars.example terraform.tfvars
 terraform init
 ```
