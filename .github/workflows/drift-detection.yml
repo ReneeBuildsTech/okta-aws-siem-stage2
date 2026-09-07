@@ -19,6 +19,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: TEMPORARY - restore backend.hcl on runner (one-time recovery, removed after use)
+        run: |
+          cat > backend.hcl <<'EOF'
+          bucket = "okta-siem-terraform-state-123456789012"
+          EOF
+          echo "Wrote backend.hcl:"
+          cat backend.hcl
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
