@@ -19,13 +19,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: TEMPORARY - restore backend.hcl on runner (one-time recovery, removed after use)
+      - name: Verify backend.hcl matches expected state bucket
         run: |
-          cat > backend.hcl <<'EOF'
-          bucket = "okta-siem-terraform-state-123456789012"
-          EOF
-          echo "Wrote backend.hcl:"
-          cat backend.hcl
+          EXPECTED='bucket = "okta-siem-terraform-state-123456789012"'
+          if [ ! -f backend.hcl ]; then
+            echo "::error::backend.hcl is missing on this runner. It must be a gitignored file containing: $EXPECTED -- see README's Deployment section for how to recreate it. (This check exists because the file silently degraded -- wrong value, then empty, then deleted -- over 2026-07-10 to 2026-08-10 without anyone noticing until a manual audit weeks later.)"
+            exit 1
+          fi
+          if ! grep -qF "$EXPECTED" backend.hcl; then
+            echo "::error::backend.hcl exists but does not contain the expected line ($EXPECTED). Current contents:"
+            cat backend.hcl
+            exit 1
+          fi
+          echo "backend.hcl OK -- expected bucket value present."
 
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
