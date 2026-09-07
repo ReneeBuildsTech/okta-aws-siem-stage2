@@ -234,18 +234,14 @@ cp terraform.tfvars.example terraform.tfvars
 # Required vars: aws_region, okta_api_token (via Secrets Manager),
 #                s3_data_lake_bucket, sns_topic_arn
 
-# 2b. Copy and populate the backend config (bucket name is
-#     account-specific, so it's gitignored -- see backend.hcl.example)
-cp backend.hcl.example backend.hcl
-# Set bucket to your own Terraform state bucket
-
-# 3. Initialize and apply
-terraform init -backend-config=backend.hcl
+# 3. Initialize and apply -- the backend bucket name comes from SSM
+#    Parameter Store, not a local file (see Note below)
+terraform init -backend-config="bucket=$(aws ssm get-parameter --name /okta-siem/stage2/terraform-backend-bucket --query 'Parameter.Value' --output text)"
 terraform plan
 terraform apply
 ```
 
-> **Note:** `OKTA_API_TOKEN` and AWS credentials must be stored in GitHub Actions secrets and AWS Secrets Manager. Never commit `terraform.tfvars` or `backend.hcl` — both are gitignored. CI runs on a persistent self-hosted runner, so `backend.hcl` must exist on that runner's filesystem before the workflows below will succeed -- it is not generated automatically.
+> **Note:** `OKTA_API_TOKEN` and AWS credentials must be stored in GitHub Actions secrets and AWS Secrets Manager. Never commit `terraform.tfvars` -- it's gitignored. The Terraform backend's S3 bucket name lives in SSM Parameter Store (`/okta-siem/stage2/terraform-backend-bucket`, a plain `String` parameter -- not a secret, just a bucket name) rather than a local `backend.hcl` file. CI fetches it via `aws ssm get-parameter` before every `terraform init` (see the workflow files). This replaced an earlier `backend.hcl`-on-the-runner design that silently degraded over 2026-07-10 to 2026-08-10 because `actions/checkout`'s default `clean: true` wipes gitignored files on every single run -- a manually-placed file could never survive past one job. SSM removes the file, and that failure mode, entirely.
 
 ---
 

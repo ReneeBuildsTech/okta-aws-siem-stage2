@@ -20,20 +20,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify backend.hcl matches expected state bucket
-        run: |
-          EXPECTED='bucket = "okta-siem-terraform-state-123456789012"'
-          if [ ! -f backend.hcl ]; then
-            echo "::error::backend.hcl is missing on this runner. It must be a gitignored file containing: $EXPECTED -- see README's Deployment section for how to recreate it. (This check exists because the file silently degraded -- wrong value, then empty, then deleted -- over 2026-07-10 to 2026-08-10 without anyone noticing until a manual audit weeks later.)"
-            exit 1
-          fi
-          if ! grep -qF "$EXPECTED" backend.hcl; then
-            echo "::error::backend.hcl exists but does not contain the expected line ($EXPECTED). Current contents:"
-            cat backend.hcl
-            exit 1
-          fi
-          echo "backend.hcl OK -- expected bucket value present."
-
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -41,12 +27,31 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
+      - name: Verify backend-config SSM parameter
+        run: |
+          EXPECTED="okta-siem-terraform-state-123456789012"
+          ACTUAL=$(aws ssm get-parameter --name "/okta-siem/stage2/terraform-backend-bucket" --query 'Parameter.Value' --output text 2>&1)
+          if [ $? -ne 0 ]; then
+            echo "::error::Failed to read SSM parameter /okta-siem/stage2/terraform-backend-bucket -- $ACTUAL"
+            exit 1
+          fi
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::SSM parameter /okta-siem/stage2/terraform-backend-bucket returned '$ACTUAL', expected '$EXPECTED'"
+            exit 1
+          fi
+          echo "SSM parameter OK -- bucket value matches expected."
+
+      - name: Fetch backend config from SSM
+        run: |
+          BUCKET=$(aws ssm get-parameter --name "/okta-siem/stage2/terraform-backend-bucket" --query 'Parameter.Value' --output text)
+          echo "TF_BACKEND_BUCKET=$BUCKET" >> "$GITHUB_ENV"
+
       - name: Terraform Format Check
         run: terraform fmt -check -recursive
         continue-on-error: false
 
       - name: Terraform Init
-        run: terraform init -backend-config=backend.hcl
+        run: terraform init -backend-config="bucket=$TF_BACKEND_BUCKET"
 
       - name: Terraform Validate
         run: terraform validate
