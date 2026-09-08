@@ -1,12 +1,13 @@
 # ============================================================
 # providers.tf
 # Pin the AWS provider version and configure the default region.
-# Remote state backend is configured in backend.tf (key/region) +
-# backend.hcl (bucket, gitignored — see backend.hcl.example).
+# Remote state backend is configured in backend.tf (key/region/native
+# S3 locking); the bucket name is sourced from SSM Parameter Store
+# (/okta-siem/stage2/terraform-backend-bucket) at init time, not a file.
 # ============================================================
 
 terraform {
-  required_version = ">= 1.7.0"
+  required_version = ">= 1.10.0"
 
   required_providers {
     aws = {

@@ -118,7 +118,7 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 | Layer | Technology | Justification |
 |---|---|---|
 | Language | Python 3.12 | Lambda runtime alignment; type hint support for structured event parsing |
-| IaC | Terraform >= 1.7.0 | Declarative infrastructure; state-tracked for drift detection via scheduled plan |
+| IaC | Terraform >= 1.10.0 | Declarative infrastructure; S3 remote state with native locking (`use_lockfile`) prevents concurrent-apply corruption; state-tracked for drift detection via scheduled plan |
 | Compute | AWS EC2 (AL2023) + systemd | Persistent poller process; systemd service provides 60s poll cadence without cron gaps |
 | AI / ML | Amazon Bedrock — Claude Sonnet 4.6 | Structured SOC triage with Severity/Summary/Action output; cross-region inference for resilience |
 | Event routing | Amazon EventBridge | Native AWS event bus; zero-latency routing from Okta failure signal to Lambda responder |
@@ -214,7 +214,7 @@ P3 generates two high-value signal streams: structured Okta authentication failu
 ## Prerequisites
 
 - Stage 1 deployed and operational — [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem)
-- Terraform >= 1.7.0
+- Terraform >= 1.10.0 (required for native S3 state locking — see backend.tf)
 - AWS CLI configured with scoped IAM credentials
 - Amazon Bedrock model access enabled for `us.anthropic.claude-sonnet-4-6`
 - GitHub repository with Actions enabled
@@ -285,7 +285,7 @@ okta-aws-siem-stage2/
 ├── main.tf                          # All Stage 2 AWS resource definitions
 ├── variables.tf                     # Input variable declarations
 ├── outputs.tf                       # Stack output values
-├── backend.tf                       # S3 remote state configuration
+├── backend.tf                       # S3 remote state with native locking (use_lockfile)
 ├── providers.tf                     # AWS provider version constraints
 ├── terraform.tfvars.example         # Safe variable template — no secrets
 ├── lambda/
