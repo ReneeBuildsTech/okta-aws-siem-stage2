@@ -1,11 +1,13 @@
 # Terraform
 .terraform/
+# Note: .terraform.lock.hcl is already tracked on purpose (pins provider versions) -- this line is a no-op for it.
 .terraform.lock.hcl
 *.tfstate
 *.tfstate.backup
 terraform.tfvars
 
 # Lambda build artifacts
+# Note: lambda/siem-responder/siem-responder.zip is already tracked on purpose (main.tf needs it present for filebase64sha256) -- this line is a no-op for it.
 lambda/**/*.zip
 
 # Python

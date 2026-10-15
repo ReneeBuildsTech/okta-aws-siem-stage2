@@ -37,8 +37,12 @@ This is a portfolio project maintained by a single operator. External contributi
 git clone https://github.com/ReneeBuildsTech/okta-aws-siem-stage2.git
 cd okta-aws-siem-stage2
 cp terraform.tfvars.example terraform.tfvars
-terraform init
+terraform fmt -check -recursive
+terraform init -backend=false
+terraform validate
 ```
+
+> This Local Setup is for `fmt`/`validate` only. `terraform init` against the real S3 backend requires reading a bucket name from SSM Parameter Store (see README's Deployment section) and AWS credentials external contributors won't have — use `-backend=false` to validate syntax without that.
 
 ---
 
