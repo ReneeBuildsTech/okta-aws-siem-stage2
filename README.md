@@ -10,14 +10,14 @@
 
 ## Portfolio Summary
 
-A passive log ingestion pipeline is a compliance checkbox. P3 Stage 2 made it operational: Okta authentication failure events routed through Amazon EventBridge to a Lambda responder that invoked Amazon Bedrock for real-time AI threat triage, published enriched SOC alerts to SNS, and wrote to a shared S3 data lake that fed Athena cross-project correlation and a QuickSight SOC dashboard. AWS CloudTrail with Insights anomaly detection ran in parallel, capturing API-plane activity across all regions. A GitHub Actions pipeline on a self-hosted runner runs format, validate, and plan checks on pull requests and a daily drift check.
+Logging Okta authentication failures and CloudTrail activity is a compliance checkbox if nobody looks at the logs until after an incident. I built Stage 2 to make that review active instead of passive. Okta authentication failure events routed through Amazon EventBridge to a Lambda responder, which invoked Amazon Bedrock for AI threat triage and published enriched SOC alerts to SNS. The same pipeline wrote to a shared S3 data lake that fed Athena cross-project correlation and a QuickSight SOC dashboard, while AWS CloudTrail with Insights anomaly detection ran in parallel, capturing API-plane activity across all regions. A GitHub Actions pipeline on a self-hosted runner runs format, validate, and plan checks on pull requests and a daily drift check.
 
 **Key capabilities:**
-- **Real-time event routing** — EventBridge rule triggers on Okta `user.session.start` FAILURE events; zero polling latency
-- **AI-enriched SOC alerts** — Lambda invokes Bedrock (Claude Sonnet 4.6) to generate Severity, Summary, and Recommended Action per event
+- **Real-time event routing** — the EventBridge rule was built to trigger on Okta `user.session.start` FAILURE events with zero polling latency
+- **AI-enriched SOC alerts** — the Lambda was built to invoke Bedrock (Claude Sonnet 4.6) to generate Severity, Summary, and Recommended Action per event
 - **Org-level audit trail** — CloudTrail multi-region trail with `ApiCallRateInsight` anomaly detection
 - **Long-term log archival** — S3 Glacier IR lifecycle; 90-day transition, 7-year retention; satisfies PCI DSS Req 10.7.1
-- **SOC dashboard** — QuickSight connected to Athena; visualizes event types, actors, and outcomes across Okta and CloudTrail streams
+- **SOC dashboard** — QuickSight was connected to Athena to visualize event types, actors, and outcomes across Okta and CloudTrail streams
 - **GitOps-style CI/CD** — GitHub Actions runs a push-triggered Terraform apply, validation checks on pull requests, and a daily drift check
 
 ---
@@ -30,7 +30,7 @@ A passive log ingestion pipeline is a compliance checkbox. P3 Stage 2 made it op
 - Repeated Okta authentication failures indicating credential attack against CDE-scoped identities
 - API call rate anomalies in CloudTrail indicating reconnaissance, data exfiltration, or automated exploitation
 
-**Detection boundary:** P3 detects and enriches authentication failure events and API anomalies in near real-time. It publishes AI-classified alerts to SNS and surfaces findings in QuickSight. It does not block authentication attempts or terminate sessions — response actions are recommended by Bedrock and executed by a human operator.
+**Detection boundary:** P3 was built to detect and enrich authentication failure events and API anomalies in near real-time, publish AI-classified alerts to SNS, and surface findings in QuickSight. It does not block authentication attempts or terminate sessions. Response actions are recommended by Bedrock and executed by a human operator.
 
 **Out of scope:** IAM policy risk scoring (P4), configuration drift detection (GRC P2), and identity certification (GRC P1). Cross-domain correlation through the shared Athena layer is possible for the projects that export into it (P4 and MIG); GRC P2 has no verified join today (see the note below the architecture diagram).
 
@@ -93,7 +93,7 @@ Cross-project consumers of shared data lake:
   MIG (Multicloud Identity Governance) ──► mcig_governance_findings (Glue)
 ```
 
-> GRC P2 (Compliance Monitor) is on the same shared AWS account but has no verified Athena join against `okta_siem_logs` today — its own compliance data lives in a local SQLite table (`compliance_findings`), which is not a Glue table.
+> GRC P2 (Compliance Monitor) is on the same shared AWS account but has no verified Athena join against `okta_siem_logs` today. Its own compliance data lives in a local SQLite table (`compliance_findings`), which is not a Glue table.
 
 Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12 · SI-4
 
@@ -127,12 +127,12 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 | Serverless compute | AWS Lambda (Python 3.12) | Stateless responder; scales to event volume without EC2 management overhead |
 | Audit trail | AWS CloudTrail (multi-region, Insights) | API-plane coverage across all regions; Insights provides statistical anomaly baseline |
 | Analytics | Amazon Athena + AWS Glue + QuickSight | Federated SQL across all platform log sources; shared catalog reused by P4 |
-| Alerting | Amazon SNS | Shared topic reused across P4, GRC P1, GRC P2 — single operator subscription |
+| Alerting | Amazon SNS | Shared topic reused across P4, GRC P1, GRC P2, with a single operator subscription |
 | Archival | S3 Glacier IR (90-day lifecycle) | Cost-optimized long-term retention; hard expiry enforces 7-year compliance window |
 | CI/CD | GitHub Actions + EC2 self-hosted runner | Push-triggered apply, PR validation, and daily drift checks; review is the intended workflow, not an enforced one (see Known Limitations) |
 | Secrets | AWS Secrets Manager + SSM Parameter Store | Runtime secret injection; no credentials in Lambda environment variables or source control |
 
-> **Enterprise equivalent:** This pipeline replicates the detection and enrichment layer of a commercial SIEM (Splunk ES, Microsoft Sentinel) — event ingestion, AI-assisted triage, and SOC alerting — built on native AWS services with Bedrock replacing static correlation rules.
+> **Enterprise equivalent:** This pipeline replicates the detection and enrichment layer of a commercial SIEM (Splunk ES, Microsoft Sentinel): event ingestion, AI-assisted triage, and SOC alerting, built on native AWS services with Bedrock replacing static correlation rules.
 
 ---
 
@@ -176,7 +176,7 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 
 ---
 
-## v1 → v2 Architectural Hardening
+## Stage 1 → Stage 2 Architectural Hardening
 
 | Vector | Stage 1 (Passive) | Stage 2 (Active) |
 |---|---|---|
@@ -190,6 +190,8 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 ---
 
 ## Known Limitations & Production Delta
+
+I'd rather be specific about what's advisory, untested, or still manual than let the architecture descriptions above imply more polish than the repo has.
 
 | Limitation | Current State | Production Remediation |
 |---|---|---|
@@ -206,14 +208,12 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 
 ---
 
-## AI Security Forward-Link
+## Ideas I Haven't Built
 
-P3 generates two high-value signal streams: structured Okta authentication failure events and CloudTrail API anomaly baselines. In a future iteration, these feed an **AI-assisted behavioral threat detection layer** that:
-- Builds **per-identity authentication baselines** — flagging deviations in login time, location, device, and failure rate as anomaly scores rather than binary pass/fail
-- Enables **multi-signal correlation** via Athena joins: Okta auth failures surfaced alongside IAM escalation paths (P4) on the same identity within a time window — the foundation of a graph-based threat model
-- Produces **labeled attack sequence data** (credential stuffing → privilege escalation → config change) as training input for a kill-chain classifier
-
-*Platform trajectory: GRC Engineering → Cloud Security Engineering → AI Security Engineering*
+P3 generates two signal streams: structured Okta authentication failure events and CloudTrail API anomaly baselines. Three directions this data could go. None of them exists yet:
+- A **per-identity authentication baseline**, flagging deviations in login time, location, device, and failure rate as anomaly scores rather than binary pass/fail
+- **Multi-signal correlation** via Athena joins: Okta auth failures surfaced alongside IAM escalation paths (P4) on the same identity within a time window
+- **Labeled attack sequence data** (credential stuffing → privilege escalation → config change) as training input for a kill-chain classifier
 
 ---
 
@@ -279,7 +279,7 @@ aws lambda invoke \
   --cli-binary-format raw-in-base64-out \
   response.json && cat response.json
 
-# Verify SNS alert fired — check operator email for AI-enriched alert
+# Verify SNS alert fired: check operator email for AI-enriched alert
 ```
 
 ---
@@ -317,6 +317,7 @@ okta-aws-siem-stage2/
 | P3 Stage 1 — Ingestion Foundation | [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) | Superseded — earlier version of this design; Stage 2 rebuilds and now owns the EC2 poller, Kinesis Firehose, S3 data lake, and DynamoDB cursor state |
 | P4 — IAM Auditor AI | [ReneeBuildsTech/iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai) | Downstream consumer — ships IAM audit findings into shared S3 data lake and Glue catalog |
 | GRC P2 — Compliance Monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
+| GRC P1 — Access Certification | [ReneeBuildsTech/grc-access-ai](https://github.com/ReneeBuildsTech/grc-access-ai) | Shares the `okta-siem-alerts` SNS topic |
 | Multicloud Identity Governance (MIG) | [ReneeBuildsTech/multicloud-identity-governance](https://github.com/ReneeBuildsTech/multicloud-identity-governance) | Exports its findings into this shared Glue catalog (Okta, AWS, GCP; Azure deferred) |
 
 - **Author:** [ReneeBuilds.com](https://reneebuilds.com)
