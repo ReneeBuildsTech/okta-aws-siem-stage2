@@ -29,7 +29,8 @@ jobs:
 
       - name: Verify backend-config SSM parameter
         run: |
-          EXPECTED="okta-siem-terraform-state-123456789012"
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          EXPECTED="okta-siem-terraform-state-${ACCOUNT_ID}"
           ACTUAL=$(aws ssm get-parameter --name "/okta-siem/stage2/terraform-backend-bucket" --query 'Parameter.Value' --output text 2>&1)
           if [ $? -ne 0 ]; then
             echo "::error::Failed to read SSM parameter /okta-siem/stage2/terraform-backend-bucket -- $ACTUAL"
