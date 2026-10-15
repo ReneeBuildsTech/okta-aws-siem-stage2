@@ -18,7 +18,7 @@ A passive log ingestion pipeline is a compliance checkbox. P3 Stage 2 made it op
 - **Org-level audit trail** — CloudTrail multi-region trail with `ApiCallRateInsight` anomaly detection
 - **Long-term log archival** — S3 Glacier IR lifecycle; 90-day transition, 7-year retention; satisfies PCI DSS Req 10.7.1
 - **SOC dashboard** — QuickSight connected to Athena; visualizes event types, actors, and outcomes across Okta and CloudTrail streams
-- **Full GitOps CI/CD** — GitHub Actions push-triggered Terraform apply; PR validation; daily drift detection
+- **GitOps-style CI/CD** — GitHub Actions runs a push-triggered Terraform apply, validation checks on pull requests, and a daily drift check
 
 ---
 
@@ -32,7 +32,7 @@ A passive log ingestion pipeline is a compliance checkbox. P3 Stage 2 made it op
 
 **Detection boundary:** P3 detects and enriches authentication failure events and API anomalies in near real-time. It publishes AI-classified alerts to SNS and surfaces findings in QuickSight. It does not block authentication attempts or terminate sessions — response actions are recommended by Bedrock and executed by a human operator.
 
-**Out of scope:** IAM policy risk scoring (P4), configuration drift detection (GRC P2), and identity certification (GRC P1). Cross-domain correlation across all four signal sources is available via shared Athena layer.
+**Out of scope:** IAM policy risk scoring (P4), configuration drift detection (GRC P2), and identity certification (GRC P1). Cross-domain correlation through the shared Athena layer is possible for the projects that export into it (P4 and MIG); GRC P2 has no verified join today (see the note below the architecture diagram).
 
 ---
 
@@ -129,7 +129,7 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 | Analytics | Amazon Athena + AWS Glue + QuickSight | Federated SQL across all platform log sources; shared catalog reused by P4 |
 | Alerting | Amazon SNS | Shared topic reused across P4, GRC P1, GRC P2 — single operator subscription |
 | Archival | S3 Glacier IR (90-day lifecycle) | Cost-optimized long-term retention; hard expiry enforces 7-year compliance window |
-| CI/CD | GitHub Actions + EC2 self-hosted runner | GitOps enforcement; PR gate prevents unreviewed infrastructure changes reaching main |
+| CI/CD | GitHub Actions + EC2 self-hosted runner | Push-triggered apply, PR validation, and daily drift checks; review is the intended workflow, not an enforced one (see Known Limitations) |
 | Secrets | AWS Secrets Manager + SSM Parameter Store | Runtime secret injection; no credentials in Lambda environment variables or source control |
 
 > **Enterprise equivalent:** This pipeline replicates the detection and enrichment layer of a commercial SIEM (Splunk ES, Microsoft Sentinel) — event ingestion, AI-assisted triage, and SOC alerting — built on native AWS services with Bedrock replacing static correlation rules.
@@ -144,11 +144,11 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 | AI-assisted triage | Bedrock enriches every alert with severity classification and recommended action | `lambda_function.py` | NIST CSF DE.AE-2 |
 | Audit trail integrity | CloudTrail log file validation enabled; immutable S3 delivery with versioning | `main.tf` | PCI DSS Req 10.5 |
 | Long-term retention | 7-year S3 lifecycle enforces PCI DSS Req 10.7.1 and NIST AU-11 | `main.tf` | PCI DSS Req 10.7.1 |
-| GitOps enforcement | All infrastructure changes flow through PR validation before reaching `main` | `.github/workflows/` | PCI DSS Req 10.4.1 |
+| GitOps workflow | Pull requests run format, validate, and plan checks before merging to `main`; review is the intended workflow, not an enforced one | `.github/workflows/` | PCI DSS Req 10.4.1 |
 | Drift detection | Scheduled daily Terraform plan surfaces unauthorized manual changes | `drift-detection.yml` | PCI DSS Req 10.4.1 |
 | Least privilege (Lambda) | `okta-siem-responder-role` scoped to Bedrock, SNS, and CloudWatch Logs only | `main.tf` | NIST SP 800-53 AC-6 |
 | IMDSv2 enforced | Runner EC2 instance retains `http_tokens = required` from Stage 1 | `main.tf` | NIST SP 800-53 SC-18 |
-| No secrets in source control | Okta API token and AWS credentials in Secrets Manager and GitHub Actions secrets | `.gitignore` | General hygiene |
+| No secrets in source control | AWS credentials in GitHub Actions secrets; the Okta API token is provisioned on the poller instance and is not handled by this repo's Lambda | `.gitignore` | General hygiene |
 
 ---
 
@@ -165,14 +165,14 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 | | SI-4 | System Monitoring | EventBridge + Lambda provides automated real-time anomaly response |
 | | AC-6 | Least Privilege | `okta-siem-responder-role` scoped to minimum required actions |
 | **SOC 2 (TSC)** | CC7.2 | Anomaly Detection | Bedrock-enriched alerts provide AI-classified severity on every detected failure event |
-| | CC8.1 | Change Management | PR validation workflow enforces peer review before any infrastructure change applies |
+| | CC8.1 | Change Management | PR validation workflow runs checks on every pull request; peer review is the intended workflow, not an enforced one |
 
 > **QSA Evidence Pointer:** Primary audit artifacts for this project:
 > - S3 `source=cloudtrail/` prefix — immutable API-plane audit trail with log file validation hashes
 > - S3 `source=okta/` prefix — Hive-partitioned Okta event stream with DynamoDB cursor continuity proof
 > - CloudWatch Logs → `okta-siem-responder` log group — Lambda execution record per EventBridge trigger
 > - Terraform state — infrastructure-as-code proof that all resources match declared configuration
-> - GitHub Actions run history — PR approval chain for every infrastructure change
+> - GitHub Actions run history — validation and drift-check results for infrastructure changes
 
 ---
 
@@ -183,7 +183,7 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 | Detection posture | Passive ingestion only | Real-time EventBridge → Lambda response |
 | Alert enrichment | Raw log storage | AI-classified Severity + Recommended Action per event |
 | API audit coverage | Okta events only | CloudTrail multi-region + Okta unified in shared data lake |
-| Infrastructure management | Manual AWS console | GitOps CI/CD — all changes PR-gated and drift-detected |
+| Infrastructure management | Manual AWS console | GitOps CI/CD: pull requests run validation checks, and a daily drift check runs |
 | Log retention | No lifecycle policy | 7-year Glacier IR lifecycle — PCI DSS Req 10.7.1 compliant |
 | Anomaly detection | None | CloudTrail Insights `ApiCallRateInsight` baseline |
 
@@ -202,7 +202,7 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 | Automated testing | No automated test suite; verification is manual against a deployed stack. CI workflows run `terraform fmt`, `validate`, `plan`, and `apply` only — no test execution | Add a Lambda unit-test step (pytest) to CI, run against the fixture payload |
 | QuickSight IaC coverage | The QuickSight dashboard was created in the AWS console and has no Terraform resource — it sits outside the GitOps path | Import into Terraform state, or document as an intentional manual exception |
 | Branch protection | `main` has no branch protection (not available on a private repo on the current GitHub plan); PRs are the intended workflow, not an enforced one | Upgrade plan or enable branch protection when available |
-| IAM wildcard scope | `okta-siem-responder-role`'s `BedrockInvoke` and `CloudWatchLogs` statements use `Resource = "*"` — see [SECURITY.md](SECURITY.md) Known Limitations | Scope `CloudWatchLogs` to the specific log-group ARN; tighten `BedrockInvoke` to a foundation-model ARN pattern |
+| IAM wildcard scope | `okta-siem-responder-role`'s `BedrockInvoke` and `CloudWatchLogs` statements use `Resource = "*"` — see [SECURITY.md](SECURITY.md) Known Limitations. The poller role's Secrets Manager statement also uses a wildcard path, and the declared `okta_secret_arn` variable is not referenced anywhere in `main.tf`. | Scope `CloudWatchLogs` to the specific log-group ARN; tighten `BedrockInvoke` to a foundation-model ARN pattern |
 
 ---
 
@@ -210,7 +210,7 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 
 P3 generates two high-value signal streams: structured Okta authentication failure events and CloudTrail API anomaly baselines. In a future iteration, these feed an **AI-assisted behavioral threat detection layer** that:
 - Builds **per-identity authentication baselines** — flagging deviations in login time, location, device, and failure rate as anomaly scores rather than binary pass/fail
-- Enables **multi-signal correlation** via Athena joins: Okta auth failures surfaced alongside IAM escalation paths (P4) and Config drift events (GRC P2) on the same identity within a time window — the foundation of a graph-based threat model
+- Enables **multi-signal correlation** via Athena joins: Okta auth failures surfaced alongside IAM escalation paths (P4) on the same identity within a time window — the foundation of a graph-based threat model
 - Produces **labeled attack sequence data** (credential stuffing → privilege escalation → config change) as training input for a kill-chain classifier
 
 *Platform trajectory: GRC Engineering → Cloud Security Engineering → AI Security Engineering*
@@ -237,17 +237,17 @@ cd okta-aws-siem-stage2
 
 # 2. Copy and populate vars
 cp terraform.tfvars.example terraform.tfvars
-# Required vars (no default in variables.tf): okta_secret_arn, okta_domain,
-#                alert_email, key_name
+# Required vars (no usable default in variables.tf): okta_secret_arn, okta_domain,
+#                alert_email, key_name, allowed_ssh_cidr (its validation rejects an empty value)
 
-# 3. Initialize and apply -- the backend bucket name comes from SSM
+# 3. Initialize and apply: the backend bucket name comes from SSM
 #    Parameter Store, not a local file (see Note below)
 terraform init -backend-config="bucket=$(aws ssm get-parameter --name /okta-siem/stage2/terraform-backend-bucket --query 'Parameter.Value' --output text)"
 terraform plan
 terraform apply
 ```
 
-> **Note:** `OKTA_API_TOKEN` and AWS credentials must be stored in GitHub Actions secrets and AWS Secrets Manager. Never commit `terraform.tfvars` -- it's gitignored. The Terraform backend's S3 bucket name lives in SSM Parameter Store (`/okta-siem/stage2/terraform-backend-bucket`, a plain `String` parameter -- not a secret, just a bucket name) rather than a local `backend.hcl` file. CI fetches it via `aws ssm get-parameter` before every `terraform init` (see the workflow files). This replaced an earlier `backend.hcl`-on-the-runner design that silently degraded over 2026-07-10 to 2026-08-10 because `actions/checkout`'s default `clean: true` wipes gitignored files on every single run -- a manually-placed file could never survive past one job. SSM removes the file, and that failure mode, entirely.
+> **Note:** AWS credentials and the OKTA_SECRET_ARN and OKTA_DOMAIN values must be stored in GitHub Actions secrets. The Okta API token is provisioned on the EC2 poller instance (see SECURITY.md) and is not consumed by this repo's Lambda. Never commit `terraform.tfvars`; it's gitignored. The Terraform backend's S3 bucket name lives in SSM Parameter Store (`/okta-siem/stage2/terraform-backend-bucket`, a plain `String` parameter, not a secret, just a bucket name) rather than a local `backend.hcl` file. CI fetches it via `aws ssm get-parameter` before every `terraform init` (see the workflow files). This replaced an earlier `backend.hcl`-on-the-runner design that silently degraded over 2026-07-10 to 2026-08-10 because `actions/checkout`'s default `clean: true` wipes gitignored files on every single run, so a manually-placed file could never survive past one job. SSM removes the file, and that failure mode, entirely.
 
 ---
 
