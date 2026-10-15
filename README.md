@@ -1,14 +1,16 @@
 # P3 — Okta AWS SIEM: Threat Detection & Automated Response
 
+> **Status:** The Okta data in this repo is a static historical snapshot through 2026-08-06, and the live pipeline is stopped. Nothing here is currently ingesting events.
+
 > **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
 > Previous: [P2 — PAM Simulation](https://github.com/ReneeBuildsTech/pam-sim) · Next: [P4 — IAM Auditor AI](https://github.com/ReneeBuildsTech/iam-auditor-ai)
-> Stage 1 (ingestion foundation) lives at [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem). Stage 2 transforms that passive pipeline into an active threat detection and automated response system — and establishes the shared data lake consumed by P4 and both GRC projects.
+> Stage 1 (ingestion foundation) lives at [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) — the earlier version of this design. Stage 2 supersedes it: this repo's Terraform rebuilds the full ingestion pipeline and adds active threat detection and automated response on top, including the shared data lake consumed by P4 and both GRC projects. Stage 1's state is no longer applied.
 
 ---
 
 ## Portfolio Summary
 
-A passive log ingestion pipeline is a compliance checkbox. P3 Stage 2 makes it operational: Okta authentication failure events route through Amazon EventBridge to a Lambda responder that invokes Amazon Bedrock for real-time AI threat triage, publishes enriched SOC alerts to SNS, and writes to a shared S3 data lake that feeds Athena cross-project correlation and a QuickSight SOC dashboard. AWS CloudTrail with Insights anomaly detection runs in parallel, capturing API-plane activity across all regions. A full GitOps CI/CD pipeline via GitHub Actions ensures every infrastructure change is peer-reviewed and drift-detected daily.
+A passive log ingestion pipeline is a compliance checkbox. P3 Stage 2 made it operational: Okta authentication failure events routed through Amazon EventBridge to a Lambda responder that invoked Amazon Bedrock for real-time AI threat triage, published enriched SOC alerts to SNS, and wrote to a shared S3 data lake that fed Athena cross-project correlation and a QuickSight SOC dashboard. AWS CloudTrail with Insights anomaly detection ran in parallel, capturing API-plane activity across all regions. A GitHub Actions pipeline on a self-hosted runner runs format, validate, and plan checks on pull requests and a daily drift check.
 
 **Key capabilities:**
 - **Real-time event routing** — EventBridge rule triggers on Okta `user.session.start` FAILURE events; zero polling latency
@@ -47,7 +49,7 @@ A passive log ingestion pipeline is a compliance checkbox. P3 Stage 2 makes it o
 | IAM boundary | `okta-siem-responder-role` — Bedrock + SNS + CloudWatch Logs | Production least-privilege role with permission boundary |
 | Data lake | Shared `org-siem-logs` S3 bucket — Hive-partitioned | Dedicated SIEM bucket with S3 Object Lock + cross-region replication |
 
-**Mock data:** Stage 1 Okta poller runs against a live Okta developer tenant. For local testing without live Okta events, synthesize test payloads matching the `user.session.start` EventBridge schema and invoke Lambda directly via AWS CLI.
+**Mock data:** Stage 1 Okta poller ran against a live Okta developer tenant. For local testing without live Okta events, synthesize test payloads matching the `user.session.start` EventBridge schema and invoke Lambda directly via AWS CLI.
 
 ```bash
 # Invoke Lambda with synthetic Okta failure event for local testing
@@ -88,7 +90,7 @@ aws lambda invoke \
 
 Cross-project consumers of shared data lake:
   P4 IAM Auditor ──► iam_audit_logs (Glue)
-  SC-300 Entra ID PIM ──► entra_pim_events (Glue) [in progress]
+  MIG (Multicloud Identity Governance) ──► mcig_governance_findings (Glue)
 ```
 
 > GRC P2 (Compliance Monitor) is on the same shared AWS account but has no verified Athena join against `okta_siem_logs` today — its own compliance data lives in a local SQLite table (`compliance_findings`), which is not a Glue table.
@@ -197,6 +199,10 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 | Lambda cold start | No provisioned concurrency | Provisioned concurrency on `okta-siem-responder` for sub-second response to authentication attacks |
 | QuickSight auth | Dashboard accessible to any QuickSight user in account | Row-level security on `okta-siem-athena` dataset scoped to SOC analyst group |
 | S3 Object Lock | Versioning only — no WORM enforcement | S3 Object Lock in Compliance mode on dedicated SIEM bucket for Req 10.5 |
+| Automated testing | No automated test suite; verification is manual against a deployed stack. CI workflows run `terraform fmt`, `validate`, `plan`, and `apply` only — no test execution | Add a Lambda unit-test step (pytest) to CI, run against the fixture payload |
+| QuickSight IaC coverage | The QuickSight dashboard was created in the AWS console and has no Terraform resource — it sits outside the GitOps path | Import into Terraform state, or document as an intentional manual exception |
+| Branch protection | `main` has no branch protection (not available on a private repo on the current GitHub plan); PRs are the intended workflow, not an enforced one | Upgrade plan or enable branch protection when available |
+| IAM wildcard scope | `okta-siem-responder-role`'s `BedrockInvoke` and `CloudWatchLogs` statements use `Resource = "*"` — see [SECURITY.md](SECURITY.md) Known Limitations | Scope `CloudWatchLogs` to the specific log-group ARN; tighten `BedrockInvoke` to a foundation-model ARN pattern |
 
 ---
 
@@ -213,7 +219,7 @@ P3 generates two high-value signal streams: structured Okta authentication failu
 
 ## Prerequisites
 
-- Stage 1 deployed and operational — [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem)
+- None from Stage 1 — Stage 2 supersedes it and rebuilds the full pipeline independently (see [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) for the earlier, superseded design)
 - Terraform >= 1.10.0 (required for native S3 state locking — see backend.tf)
 - AWS CLI configured with scoped IAM credentials
 - Amazon Bedrock model access enabled for `us.anthropic.claude-sonnet-4-6`
@@ -231,8 +237,8 @@ cd okta-aws-siem-stage2
 
 # 2. Copy and populate vars
 cp terraform.tfvars.example terraform.tfvars
-# Required vars: aws_region, okta_api_token (via Secrets Manager),
-#                s3_data_lake_bucket, sns_topic_arn
+# Required vars (no default in variables.tf): okta_secret_arn, okta_domain,
+#                alert_email, key_name
 
 # 3. Initialize and apply -- the backend bucket name comes from SSM
 #    Parameter Store, not a local file (see Note below)
@@ -259,7 +265,7 @@ aws lambda get-function \
 
 # Verify EventBridge rule enabled
 aws events describe-rule \
-  --name okta-failed-login-rule \
+  --name okta-failed-logins \
   --query "State" --output text
 
 # Verify CloudTrail Insights enabled
@@ -308,10 +314,10 @@ okta-aws-siem-stage2/
 
 | Project | Repo | Relationship |
 |---|---|---|
-| P3 Stage 1 — Ingestion Foundation | [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) | Upstream — provides EC2 poller, Kinesis Firehose, S3 data lake, and DynamoDB cursor state |
+| P3 Stage 1 — Ingestion Foundation | [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) | Superseded — earlier version of this design; Stage 2 rebuilds and now owns the EC2 poller, Kinesis Firehose, S3 data lake, and DynamoDB cursor state |
 | P4 — IAM Auditor AI | [ReneeBuildsTech/iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai) | Downstream consumer — ships IAM audit findings into shared S3 data lake and Glue catalog |
 | GRC P2 — Compliance Monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
-| SC-300 — Multi-Cloud Identity Governance | In progress | Will add Entra ID PIM events to shared Glue catalog as `entra_pim_events` table |
+| Multicloud Identity Governance (MIG) | [ReneeBuildsTech/multicloud-identity-governance](https://github.com/ReneeBuildsTech/multicloud-identity-governance) | Exports its findings into this shared Glue catalog (Okta, AWS, GCP; Azure deferred) |
 
 - **Author:** [ReneeBuilds.com](https://reneebuilds.com)
 - **License:** [MIT](LICENSE.md)
