@@ -3,6 +3,16 @@ name: Deploy Okta SIEM Stage 2
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+  workflow_dispatch:
+    inputs:
+      confirm_apply:
+        description: 'Type "apply" to allow this run to apply the saved plan'
+        required: true
+        type: string
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -45,6 +55,9 @@ jobs:
       - name: Terraform Init
         run: terraform init -backend-config="bucket=$TF_BACKEND_BUCKET"
 
+      - name: Terraform Validate
+        run: terraform validate
+
       - name: Terraform Plan
         run: |
           terraform plan \
@@ -53,15 +66,9 @@ jobs:
             -var="alert_email=${{ secrets.ALERT_EMAIL }}" \
             -var="ami_id=${{ secrets.AMI_ID }}" \
             -var="okta_domain=${{ secrets.OKTA_DOMAIN }}" \
-            -var="okta_secret_arn=${{ secrets.OKTA_SECRET_ARN }}"
-
-      - name: Terraform Apply
-        run: |
-          terraform apply \
-            -var="allowed_ssh_cidr=${{ secrets.ALLOWED_SSH_CIDR }}" \
-            -var="key_name=${{ secrets.KEY_NAME }}" \
-            -var="alert_email=${{ secrets.ALERT_EMAIL }}" \
-            -var="ami_id=${{ secrets.AMI_ID }}" \
-            -var="okta_domain=${{ secrets.OKTA_DOMAIN }}" \
             -var="okta_secret_arn=${{ secrets.OKTA_SECRET_ARN }}" \
-            --auto-approve
+            -out=tfplan
+
+      - name: Terraform Apply (saved plan, manually confirmed)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_apply == 'apply'
+        run: terraform apply tfplan
