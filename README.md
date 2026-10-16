@@ -1,10 +1,10 @@
 # P3 — Okta AWS SIEM: Threat Detection & Automated Response
 
-> **Status:** The Okta data in this repo is a static historical snapshot through 2026-08-06, and the live pipeline is stopped. Nothing here is currently ingesting events.
+> **Status:** Data was still being delivered to Firehose as of 2026-10-16 — roughly 19,000 records over the trailing 30 days, with the newest object dated 2026-10-16 — via a poller running on the EC2 instance whose code is not in this repo or in any Terraform state. That poller's timer was paused on 2026-10-16 as a precaution. See Known Limitations for what's actually running versus what this repo's Terraform declares.
 
 > **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
 > Previous: [P2 — PAM Simulation](https://github.com/ReneeBuildsTech/pam-sim) · Next: [P4 — IAM Auditor AI](https://github.com/ReneeBuildsTech/iam-auditor-ai)
-> Stage 1 (ingestion foundation) lives at [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) — the earlier version of this design. Stage 2 supersedes it: this repo's Terraform rebuilds the full ingestion pipeline and adds active threat detection and automated response on top, including the shared data lake consumed by P4 and both GRC projects. Stage 1's state is no longer applied.
+> Stage 1 (ingestion foundation) lives at [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) — the earlier version of this design. Stage 2's Terraform manages the AWS infrastructure for the ingestion pipeline (Kinesis Firehose, the Glue catalog, the S3 data lake bucket, the DynamoDB cursor table, the heartbeat alarm, SNS, and the EC2 instance and its role), and adds active threat detection and automated response on top, including the shared data lake consumed by P4 and both GRC projects. Stage 1's state is no longer applied. The poller process actually running on the EC2 instance was deployed by hand and is not in this repo or in any Terraform state (see Known Limitations); Stage 1's own poller, by contrast, writes only to a local log file.
 
 ---
 
@@ -169,7 +169,7 @@ Compliance controls: PCI DSS v4.0 Req 10.4.1 · Req 10.7.1 · NIST AU-6 · AU-12
 
 > **QSA Evidence Pointer:** Primary audit artifacts for this project:
 > - S3 `source=cloudtrail/` prefix — immutable API-plane audit trail with log file validation hashes
-> - S3 `source=okta/` prefix — Hive-partitioned Okta event stream with DynamoDB cursor continuity proof
+> - S3 `source=okta/` prefix — Hive-partitioned Okta event stream; the DynamoDB cursor tracks poll state but doesn't prove gapless or non-duplicated delivery (see Known Limitations — sampled days show 98-99% duplicate rows)
 > - CloudWatch Logs → `okta-siem-responder` log group — Lambda execution record per EventBridge trigger
 > - Terraform state — infrastructure-as-code proof that all resources match declared configuration
 > - GitHub Actions run history — validation and drift-check results for infrastructure changes
@@ -205,6 +205,12 @@ I'd rather be specific about what's advisory, untested, or still manual than let
 | QuickSight IaC coverage | The QuickSight dashboard was created in the AWS console and has no Terraform resource — it sits outside the GitOps path | Import into Terraform state, or document as an intentional manual exception |
 | Branch protection | `main` has no branch protection (not available on a private repo on the current GitHub plan); PRs are the intended workflow, not an enforced one | Upgrade plan or enable branch protection when available |
 | IAM wildcard scope | `okta-siem-responder-role`'s `BedrockInvoke` and `CloudWatchLogs` statements use `Resource = "*"` — see [SECURITY.md](SECURITY.md) Known Limitations. The poller role's Secrets Manager statement also uses a wildcard path, and the declared `okta_secret_arn` variable is not referenced anywhere in `main.tf`. | Scope `CloudWatchLogs` to the specific log-group ARN; tighten `BedrockInvoke` to a foundation-model ARN pattern |
+| Poller not in version control | The process actually running on the EC2 instance and reaching Firehose was deployed by hand; its code isn't in this repo, Stage 1's repo, or either Terraform state | Bring the poller under this repo's version control and Terraform-managed deployment (e.g. via `user_data` or a configuration-management step), so it's reproducible from source |
+| Out-of-band inline IAM policy | The EC2 instance's role carries an inline policy not managed by this repo's Terraform, granting direct Firehose and DynamoDB access. This repo's Terraform declares only one inline policy for this role; the second was attached outside of `apply` | Import the out-of-band policy into Terraform state, or replace it with an equivalent declared resource, so every grant on this role is visible in code |
+| CloudWatch Agent / log-group path is dead | This repo's Terraform declares a CloudWatch Logs subscription filter forwarding `/okta/siem` to Firehose — the log group has received no events since 2026-06-13. The poller instead reaches Firehose directly via `PutRecordBatch`, bypassing this declared path entirely | Either install and configure the CloudWatch Agent so the declared path is actually used, or remove the unused log group and subscription filter from Terraform |
+| Heartbeat alarm has no publisher | `okta-poller-silence` watches a `PollerHeartbeat` metric fed only by the (dead) CloudWatch Logs path above. With nothing publishing it, the alarm has been in `ALARM` continuously since 2026-06-13 | Publish `PollerHeartbeat` from wherever the poller actually runs today, independent of the CloudWatch Agent path, or redesign the alarm around a metric the live mechanism actually produces |
+| Firehose transform Lambda not deployed | No Lambda is wired into the Firehose delivery stream's transform step (`processing_configuration` is disabled, 0 processors), and no transform/unwrap Lambda exists in this account for this pipeline | If a transform step becomes necessary (e.g. for a future CloudWatch-Agent-sourced path), deploy one and wire it into the delivery stream's `processing_configuration` |
+| Cursor-driven duplicate event matching | The poller derives its next poll's `since` from the last event's `published` timestamp on Okta polling-mode requests. Okta documents polling-mode requests as filtered and ordered by internal persistence time, not `published` ([developer.okta.com/docs/reference/system-log-query/](https://developer.okta.com/docs/reference/system-log-query/)), so the same already-seen events keep matching on later polls — sampled days show 98-99% duplicate rows. Not yet fixed | Change how the next `since` is derived — e.g. Okta's own continuation mechanism, or bounded requests with an explicit `until` — rather than reusing the last event's `published` value |
 
 ---
 
@@ -314,7 +320,7 @@ okta-aws-siem-stage2/
 
 | Project | Repo | Relationship |
 |---|---|---|
-| P3 Stage 1 — Ingestion Foundation | [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) | Superseded — earlier version of this design; Stage 2 rebuilds and now owns the EC2 poller, Kinesis Firehose, S3 data lake, and DynamoDB cursor state |
+| P3 Stage 1 — Ingestion Foundation | [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) | Superseded — earlier version of this design; Stage 2's Terraform owns the EC2 instance, Kinesis Firehose, S3 data lake, and DynamoDB cursor table, though the poller process on that instance was deployed by hand and isn't managed by either repo's Terraform (see Known Limitations) |
 | P4 — IAM Auditor AI | [ReneeBuildsTech/iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai) | Downstream consumer — ships IAM audit findings into shared S3 data lake and Glue catalog |
 | GRC P2 — Compliance Monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
 | GRC P1 — Access Certification | [ReneeBuildsTech/grc-access-ai](https://github.com/ReneeBuildsTech/grc-access-ai) | Shares the `okta-siem-alerts` SNS topic |
