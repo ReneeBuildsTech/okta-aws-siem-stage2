@@ -10,8 +10,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    env:
-      RESULTS_FILE: ${{ runner.temp }}/oidc-smoke-results.txt
     steps:
       - name: Configure AWS credentials (plan role)
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -26,6 +24,7 @@ jobs:
 
       - name: "Check: s3:ListBuckets must be denied"
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws s3api list-buckets >/dev/null 2>&1
           RC=$?
@@ -41,6 +40,7 @@ jobs:
       - name: "Check: iam:ListUsers must be denied"
         id: check_iam_list_users
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws iam list-users >/dev/null 2>&1
           RC=$?
@@ -58,6 +58,7 @@ jobs:
       - name: "Check: iam:ListRoles must be denied (fallback, only if ListUsers unexpectedly succeeded)"
         if: steps.check_iam_list_users.outputs.succeeded == 'true'
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws iam list-roles >/dev/null 2>&1
           RC=$?
@@ -72,6 +73,7 @@ jobs:
 
       - name: "Check: ssm:PutParameter must be denied"
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           PARAM_NAME="/okta-siem/ci-smoke/oidc-smoke-test-probe"
           set +e
           aws ssm put-parameter --name "$PARAM_NAME" --type String --value "x" >/dev/null 2>&1
@@ -93,6 +95,7 @@ jobs:
           STATE_BUCKET: ${{ secrets.STATE_BUCKET }}
           STATE_KEY: ${{ secrets.STATE_KEY }}
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws s3api head-object --bucket "$STATE_BUCKET" --key "$STATE_KEY" >/dev/null 2>&1
           RC=$?
@@ -110,6 +113,7 @@ jobs:
           STATE_BUCKET: ${{ secrets.STATE_BUCKET }}
           CI_STATE_KEY: ${{ secrets.CI_STATE_KEY }}
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws s3api head-object --bucket "$STATE_BUCKET" --key "$CI_STATE_KEY" >/dev/null 2>&1
           RC=$?
@@ -124,6 +128,7 @@ jobs:
 
       - name: "Check: ec2:DescribeVpcs must be allowed"
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws ec2 describe-vpcs >/dev/null 2>&1
           RC=$?
@@ -140,6 +145,7 @@ jobs:
         env:
           DYNAMODB_TABLE_NAME: ${{ secrets.DYNAMODB_TABLE_NAME }}
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws dynamodb describe-table --table-name "$DYNAMODB_TABLE_NAME" >/dev/null 2>&1
           RC=$?
@@ -156,6 +162,7 @@ jobs:
         env:
           GLUE_DATABASE_NAME: ${{ secrets.GLUE_DATABASE_NAME }}
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws glue get-database --name "$GLUE_DATABASE_NAME" >/dev/null 2>&1
           RC=$?
@@ -172,6 +179,7 @@ jobs:
         env:
           ATHENA_WORKGROUP_NAME: ${{ secrets.ATHENA_WORKGROUP_NAME }}
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws athena get-work-group --work-group "$ATHENA_WORKGROUP_NAME" >/dev/null 2>&1
           RC=$?
@@ -188,6 +196,7 @@ jobs:
         env:
           FIREHOSE_STREAM_NAME: ${{ secrets.FIREHOSE_STREAM_NAME }}
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           set +e
           aws firehose describe-delivery-stream --delivery-stream-name "$FIREHOSE_STREAM_NAME" >/dev/null 2>&1
           RC=$?
@@ -202,6 +211,7 @@ jobs:
 
       - name: "Fail the run if any check printed FAIL"
         run: |
+          RESULTS_FILE="${RUNNER_TEMP}/oidc-smoke-results.txt"
           TOTAL=0
           PASS_COUNT=0
           FAIL_COUNT=0
