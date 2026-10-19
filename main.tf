@@ -340,6 +340,10 @@ resource "aws_glue_catalog_table" "okta_siem_logs" {
       name = "published"
       type = "string"
     }
+    columns {
+      name = "uuid"
+      type = "string"
+    }
   }
 
   partition_keys {
@@ -358,6 +362,87 @@ resource "aws_glue_catalog_table" "okta_siem_logs" {
     name = "day"
     type = "int"
   }
+}
+
+# Deduplicated view over okta_siem_logs. Dedup key is uuid; rows with a null
+# uuid fall back to a canonical-JSON rendering of `target` plus `published`
+# (never a bare CAST of a struct/array to varchar) so they dedupe against
+# their own matching rows instead of collapsing into one global null group.
+# Tie-break keeps the earliest-delivered copy of each event (ORDER BY
+# year, month, day, published ASC) so per-day counts from the view mean
+# "events first delivered on this day," not "events active on this day."
+# The PARTITION BY key is not the partition columns, so this view scans the
+# whole base table on every query, regardless of any year/month/day filter
+# a consumer applies against the view -- see WAVE_BUILD_LOG/plan notes.
+# depends_on is required: the view's encoded definition references the
+# `uuid` column, which must exist on the base table before the view is
+# created or Athena can surface the inconsistency as a stale/invalid view
+# at query time.
+resource "aws_glue_catalog_table" "okta_siem_logs_dedup" {
+  name          = "okta_siem_logs_dedup"
+  database_name = aws_glue_catalog_database.siem.name
+  table_type    = "VIRTUAL_VIEW"
+
+  parameters = {
+    presto_view = "true"
+  }
+
+  view_original_text = "/* Presto View: eyJvcmlnaW5hbFNxbCI6IlNFTEVDVCBldmVudHR5cGUsIGFjdG9yLCBjbGllbnQsIG91dGNvbWUsIHRhcmdldCwgcHVibGlzaGVkLCB1dWlkLCBzb3VyY2UsIHllYXIsIG1vbnRoLCBkYXlcbkZST00gKFxuU0VMRUNUIGV2ZW50dHlwZSwgYWN0b3IsIGNsaWVudCwgb3V0Y29tZSwgdGFyZ2V0LCBwdWJsaXNoZWQsIHV1aWQsIHNvdXJjZSwgeWVhciwgbW9udGgsIGRheSxcbiAgICBST1dfTlVNQkVSKCkgT1ZFUiAoXG4gICAgICAgIFBBUlRJVElPTiBCWSBDT0FMRVNDRSh1dWlkLCBDT05DQVQoanNvbl9mb3JtYXQoQ0FTVCh0YXJnZXQgQVMgSlNPTikpLCAnfCcsIHB1Ymxpc2hlZCkpXG4gICAgICAgIE9SREVSIEJZIHllYXIgQVNDLCBtb250aCBBU0MsIGRheSBBU0MsIHB1Ymxpc2hlZCBBU0NcbiAgICApIEFTIHJuXG5GUk9NIG9rdGFfc2llbV9kYi5va3RhX3NpZW1fbG9nc1xuKVxuV0hFUkUgcm4gPSAxIiwiY2F0YWxvZyI6ImF3c2RhdGFjYXRhbG9nIiwic2NoZW1hIjoib2t0YV9zaWVtX2RiIiwiY29sdW1ucyI6W3sibmFtZSI6ImV2ZW50dHlwZSIsInR5cGUiOiJ2YXJjaGFyIn0seyJuYW1lIjoiYWN0b3IiLCJ0eXBlIjoicm93KGxvZ2luIHZhcmNoYXIsIGRpc3BsYXlOYW1lIHZhcmNoYXIsIGFsdGVybmF0ZUlkIHZhcmNoYXIpIn0seyJuYW1lIjoiY2xpZW50IiwidHlwZSI6InJvdyhnZW9ncmFwaGljYWxDb250ZXh0IHJvdyhjb3VudHJ5IHZhcmNoYXIsIGNpdHkgdmFyY2hhciksIGlwQWRkcmVzcyB2YXJjaGFyKSJ9LHsibmFtZSI6Im91dGNvbWUiLCJ0eXBlIjoicm93KHJlc3VsdCB2YXJjaGFyLCByZWFzb24gdmFyY2hhcikifSx7Im5hbWUiOiJ0YXJnZXQiLCJ0eXBlIjoiYXJyYXkocm93KGxvZ2luIHZhcmNoYXIsIGRpc3BsYXlOYW1lIHZhcmNoYXIsIHR5cGUgdmFyY2hhcikpIn0seyJuYW1lIjoicHVibGlzaGVkIiwidHlwZSI6InZhcmNoYXIifSx7Im5hbWUiOiJ1dWlkIiwidHlwZSI6InZhcmNoYXIifSx7Im5hbWUiOiJzb3VyY2UiLCJ0eXBlIjoidmFyY2hhciJ9LHsibmFtZSI6InllYXIiLCJ0eXBlIjoiaW50ZWdlciJ9LHsibmFtZSI6Im1vbnRoIiwidHlwZSI6ImludGVnZXIifSx7Im5hbWUiOiJkYXkiLCJ0eXBlIjoiaW50ZWdlciJ9XX0= */"
+  view_expanded_text = "/* Presto View */"
+
+  storage_descriptor {
+    ser_de_info {
+      name                  = "-"
+      serialization_library = "-"
+    }
+
+    columns {
+      name = "eventtype"
+      type = "string"
+    }
+    columns {
+      name = "actor"
+      type = "struct<login:string,displayName:string,alternateId:string>"
+    }
+    columns {
+      name = "client"
+      type = "struct<geographicalContext:struct<country:string,city:string>,ipAddress:string>"
+    }
+    columns {
+      name = "outcome"
+      type = "struct<result:string,reason:string>"
+    }
+    columns {
+      name = "target"
+      type = "array<struct<login:string,displayName:string,type:string>>"
+    }
+    columns {
+      name = "published"
+      type = "string"
+    }
+    columns {
+      name = "uuid"
+      type = "string"
+    }
+    columns {
+      name = "source"
+      type = "string"
+    }
+    columns {
+      name = "year"
+      type = "int"
+    }
+    columns {
+      name = "month"
+      type = "int"
+    }
+    columns {
+      name = "day"
+      type = "int"
+    }
+  }
+
+  depends_on = [aws_glue_catalog_table.okta_siem_logs]
 }
 
 
