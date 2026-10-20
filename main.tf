@@ -712,16 +712,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "athena_results" {
 
 # Terraform state bucket lifecycle (cost audit, 2026-09-04) — this project's
 # own backend.tf/backend.hcl bucket, a bootstrap resource that predates this
-# state, referenced via a data source rather than an aws_s3_bucket resource
-# for the same chicken-and-egg reason as elsewhere in this file. Versioning
-# is confirmed Enabled (live-checked), so this only expires OLD noncurrent
-# versions after 90 days — the current/live state object is never touched.
-data "aws_s3_bucket" "tfstate" {
-  bucket = "okta-siem-terraform-state-${data.aws_caller_identity.current.account_id}"
-}
-
+# state. The bucket name is fully deterministic from the account ID (this
+# project's own naming convention), so it's built as a plain string rather
+# than looked up via a data source -- the lookup required s3:ListBucket
+# without a prefix, which the plan role's scoped grant does not allow.
+# Versioning is confirmed Enabled (live-checked), so this only expires OLD
+# noncurrent versions after 90 days — the current/live state object is
+# never touched.
 resource "aws_s3_bucket_lifecycle_configuration" "tfstate" {
-  bucket = data.aws_s3_bucket.tfstate.id
+  bucket = "okta-siem-terraform-state-${data.aws_caller_identity.current.account_id}"
 
   rule {
     id     = "expire-old-state-versions"
