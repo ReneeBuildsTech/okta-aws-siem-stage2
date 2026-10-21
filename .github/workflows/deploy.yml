@@ -1,5 +1,19 @@
 name: Deploy Okta SIEM Stage 2
 
+# Trust-policy limitation (read this before touching the apply gate):
+# Both jobs below carry id-token: write because both need to assume an
+# OIDC role. The two roles' trust policies cannot tell "the plan job"
+# apart from "the apply job" within this file -- the apply role's trust
+# condition pins on job_workflow_ref, which identifies this WORKFLOW
+# FILE and the triggering REF only. Every job in this file, triggered
+# from refs/heads/main, presents the identical job_workflow_ref claim.
+# Separation between the two jobs is enforced entirely by:
+#   (1) which role ARN each job's Configure AWS Credentials step
+#       actually requests (plan role vs apply role), and
+#   (2) the apply job's own if: condition (workflow_dispatch + main ref
+#       + confirm_apply == 'apply').
+# IAM does not enforce this separation by itself.
+
 on:
   push:
     branches: [main]
@@ -13,62 +27,294 @@ on:
         description: 'Type "apply" to allow this run to apply the saved plan'
         required: true
         type: string
+      expect_noop:
+        description: 'If true, the apply job fails before applying unless its own plan exit code is 0 (no-op)'
+        required: false
+        type: boolean
+        default: false
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
 
 jobs:
-  terraform:
-    runs-on: [self-hosted, okta-siem]
+  plan:
+    name: Terraform Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          persist-credentials: false
+
+      - name: Configure AWS Credentials (plan role)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-deploy-plan-${{ github.run_id }}
 
       - name: Verify backend-config SSM parameter
         run: |
-          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          set +e
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "SSM backend parameter check failed. Exit code: $code"
+            exit 1
+          fi
+          if [ -z "$ACCOUNT_ID" ]; then
+            echo "SSM backend parameter check failed. Exit code: 1"
+            exit 1
+          fi
+          echo "::add-mask::$ACCOUNT_ID"
           EXPECTED="okta-siem-terraform-state-${ACCOUNT_ID}"
-          ACTUAL=$(aws ssm get-parameter --name "/okta-siem/stage2/terraform-backend-bucket" --query 'Parameter.Value' --output text 2>&1)
-          if [ $? -ne 0 ]; then
-            echo "::error::Failed to read SSM parameter /okta-siem/stage2/terraform-backend-bucket -- $ACTUAL"
+          ACTUAL=$(aws ssm get-parameter --name "/okta-siem/stage2/terraform-backend-bucket" --query 'Parameter.Value' --output text 2>/dev/null)
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "SSM backend parameter check failed. Exit code: $code"
+            exit 1
+          fi
+          if [ -z "$ACTUAL" ]; then
+            echo "SSM backend parameter check failed. Exit code: 1"
             exit 1
           fi
           if [ "$ACTUAL" != "$EXPECTED" ]; then
-            echo "::error::SSM parameter /okta-siem/stage2/terraform-backend-bucket returned '$ACTUAL', expected '$EXPECTED'"
+            echo "SSM backend parameter check failed. Exit code: 1"
             exit 1
           fi
+          echo "::add-mask::$ACTUAL"
+          echo "TF_BACKEND_BUCKET=$ACTUAL" >> "$GITHUB_ENV"
           echo "SSM parameter OK -- bucket value matches expected."
 
-      - name: Fetch backend config from SSM
-        run: |
-          BUCKET=$(aws ssm get-parameter --name "/okta-siem/stage2/terraform-backend-bucket" --query 'Parameter.Value' --output text)
-          echo "TF_BACKEND_BUCKET=$BUCKET" >> "$GITHUB_ENV"
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
 
       - name: Terraform Init
         run: terraform init -backend-config="bucket=$TF_BACKEND_BUCKET"
 
       - name: Terraform Validate
-        run: terraform validate
+        run: terraform validate -no-color
 
       - name: Terraform Plan
+        id: plan
+        env:
+          TF_VAR_allowed_ssh_cidr: ${{ secrets.ALLOWED_SSH_CIDR }}
+          TF_VAR_key_name: ${{ secrets.KEY_NAME }}
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_VAR_ami_id: ${{ secrets.AMI_ID }}
+          TF_VAR_okta_domain: ${{ secrets.OKTA_DOMAIN }}
+          TF_VAR_okta_secret_arn: ${{ secrets.OKTA_SECRET_ARN }}
         run: |
+          set +e
           terraform plan \
-            -var="allowed_ssh_cidr=${{ secrets.ALLOWED_SSH_CIDR }}" \
-            -var="key_name=${{ secrets.KEY_NAME }}" \
-            -var="alert_email=${{ secrets.ALERT_EMAIL }}" \
-            -var="ami_id=${{ secrets.AMI_ID }}" \
-            -var="okta_domain=${{ secrets.OKTA_DOMAIN }}" \
-            -var="okta_secret_arn=${{ secrets.OKTA_SECRET_ARN }}" \
-            -out=tfplan
+            -lock=false \
+            -input=false \
+            -no-color \
+            -detailed-exitcode \
+            -out="$RUNNER_TEMP/tfplan.bin" \
+            > "$RUNNER_TEMP/plan-run.log" 2>&1
+          code=$?
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
 
-      - name: Terraform Apply (saved plan, manually confirmed)
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_apply == 'apply'
-        run: terraform apply tfplan
+      - name: Validate plan exit code
+        if: steps.plan.outputs.exitcode != '0' && steps.plan.outputs.exitcode != '1' && steps.plan.outputs.exitcode != '2'
+        env:
+          CODE: ${{ steps.plan.outputs.exitcode }}
+        run: |
+          echo "::error::Unexpected or missing terraform plan exit code: '$CODE'"
+          exit 1
+
+      - name: Plan Error Diagnostics
+        if: steps.plan.outputs.exitcode == '1'
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/flatten_diag.py" "$RUNNER_TEMP/plan-run.log"
+          exit 1
+
+      - name: Summarize Plan (counts and resource types only)
+        id: summary
+        if: steps.plan.outputs.exitcode == '0' || steps.plan.outputs.exitcode == '2'
+        env:
+          CODE: ${{ steps.plan.outputs.exitcode }}
+        run: |
+          set -eo pipefail
+          terraform show -no-color "$RUNNER_TEMP/tfplan.bin" > "$RUNNER_TEMP/plan-show.txt"
+          terraform show -json "$RUNNER_TEMP/tfplan.bin" > "$RUNNER_TEMP/plan-show.json"
+          PLAN_LINE=$(grep -E '^Plan: ' "$RUNNER_TEMP/plan-show.txt" || true)
+          if [ -z "$PLAN_LINE" ]; then
+            if [ "$CODE" = "0" ]; then
+              PLAN_LINE="Plan: 0 to add, 0 to change, 0 to destroy."
+            else
+              PLAN_LINE="Plan: counts unavailable (exit code $CODE)."
+            fi
+          fi
+          TYPES=$(jq -r '(.resource_changes // [])[] | select(.change.actions != ["no-op"]) | .type' "$RUNNER_TEMP/plan-show.json" | sort -u | paste -sd ',' - | sed 's/,/, /g')
+          echo "$PLAN_LINE"
+          echo "Resource types affected: ${TYPES:-none}"
+
+      - name: Plan diagnostics (log only)
+        if: steps.plan.outputs.exitcode == '0' || steps.plan.outputs.exitcode == '2'
+        run: |
+          jq -r -f "$GITHUB_WORKSPACE/.github/scripts/plan_diag.jq" "$RUNNER_TEMP/plan-show.json" || echo "plan_diag.jq failed"
+
+  apply:
+    name: Terraform Apply
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_apply == 'apply'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS Credentials (apply role)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-deploy-apply-${{ github.run_id }}
+
+      - name: Verify backend-config SSM parameter
+        run: |
+          set +e
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "SSM backend parameter check failed. Exit code: $code"
+            exit 1
+          fi
+          if [ -z "$ACCOUNT_ID" ]; then
+            echo "SSM backend parameter check failed. Exit code: 1"
+            exit 1
+          fi
+          echo "::add-mask::$ACCOUNT_ID"
+          EXPECTED="okta-siem-terraform-state-${ACCOUNT_ID}"
+          ACTUAL=$(aws ssm get-parameter --name "/okta-siem/stage2/terraform-backend-bucket" --query 'Parameter.Value' --output text 2>/dev/null)
+          code=$?
+          if [ $code -ne 0 ]; then
+            echo "SSM backend parameter check failed. Exit code: $code"
+            exit 1
+          fi
+          if [ -z "$ACTUAL" ]; then
+            echo "SSM backend parameter check failed. Exit code: 1"
+            exit 1
+          fi
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "SSM backend parameter check failed. Exit code: 1"
+            exit 1
+          fi
+          echo "::add-mask::$ACTUAL"
+          echo "TF_BACKEND_BUCKET=$ACTUAL" >> "$GITHUB_ENV"
+          echo "SSM parameter OK -- bucket value matches expected."
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        run: terraform init -backend-config="bucket=$TF_BACKEND_BUCKET"
+
+      - name: Terraform Plan (apply job's own plan, real state lock)
+        id: plan
+        env:
+          TF_VAR_allowed_ssh_cidr: ${{ secrets.ALLOWED_SSH_CIDR }}
+          TF_VAR_key_name: ${{ secrets.KEY_NAME }}
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
+          TF_VAR_ami_id: ${{ secrets.AMI_ID }}
+          TF_VAR_okta_domain: ${{ secrets.OKTA_DOMAIN }}
+          TF_VAR_okta_secret_arn: ${{ secrets.OKTA_SECRET_ARN }}
+        run: |
+          set +e
+          terraform plan \
+            -input=false \
+            -no-color \
+            -detailed-exitcode \
+            -out="$RUNNER_TEMP/tfplan.bin" \
+            > "$RUNNER_TEMP/plan-run.log" 2>&1
+          code=$?
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Validate plan exit code
+        if: steps.plan.outputs.exitcode != '0' && steps.plan.outputs.exitcode != '1' && steps.plan.outputs.exitcode != '2'
+        env:
+          CODE: ${{ steps.plan.outputs.exitcode }}
+        run: |
+          echo "::error::Unexpected or missing terraform plan exit code: '$CODE'"
+          exit 1
+
+      - name: Plan Error Diagnostics
+        if: steps.plan.outputs.exitcode == '1'
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/flatten_diag.py" "$RUNNER_TEMP/plan-run.log"
+          exit 1
+
+      - name: Summarize Plan (counts and resource types only)
+        if: steps.plan.outputs.exitcode == '0' || steps.plan.outputs.exitcode == '2'
+        env:
+          CODE: ${{ steps.plan.outputs.exitcode }}
+        run: |
+          set -eo pipefail
+          terraform show -no-color "$RUNNER_TEMP/tfplan.bin" > "$RUNNER_TEMP/plan-show.txt"
+          terraform show -json "$RUNNER_TEMP/tfplan.bin" > "$RUNNER_TEMP/plan-show.json"
+          PLAN_LINE=$(grep -E '^Plan: ' "$RUNNER_TEMP/plan-show.txt" || true)
+          if [ -z "$PLAN_LINE" ]; then
+            if [ "$CODE" = "0" ]; then
+              PLAN_LINE="Plan: 0 to add, 0 to change, 0 to destroy."
+            else
+              PLAN_LINE="Plan: counts unavailable (exit code $CODE)."
+            fi
+          fi
+          TYPES=$(jq -r '(.resource_changes // [])[] | select(.change.actions != ["no-op"]) | .type' "$RUNNER_TEMP/plan-show.json" | sort -u | paste -sd ',' - | sed 's/,/, /g')
+          echo "$PLAN_LINE"
+          echo "Resource types affected: ${TYPES:-none}"
+
+      - name: Plan diagnostics (log only)
+        if: steps.plan.outputs.exitcode == '0' || steps.plan.outputs.exitcode == '2'
+        run: |
+          jq -r -f "$GITHUB_WORKSPACE/.github/scripts/plan_diag.jq" "$RUNNER_TEMP/plan-show.json" || echo "plan_diag.jq failed"
+
+      - name: Enforce expect_noop gate
+        env:
+          CODE: ${{ steps.plan.outputs.exitcode }}
+          EXPECT_NOOP: ${{ inputs.expect_noop }}
+        run: |
+          if [ "$CODE" != "0" ] && [ "$CODE" != "2" ]; then
+            echo "::error::Apply job's own plan exit code '$CODE' is not 0 or 2 -- refusing to apply."
+            exit 1
+          fi
+          if [ "$EXPECT_NOOP" = "true" ] && [ "$CODE" != "0" ]; then
+            echo "::error::expect_noop=true but the apply job's own plan exit code is '$CODE' (pending changes) -- refusing to apply before any changes are made."
+            exit 1
+          fi
+          echo "expect_noop gate passed for exit code $CODE."
+
+      - name: Terraform Apply (saved plan)
+        run: |
+          set +e
+          terraform apply -input=false -no-color "$RUNNER_TEMP/tfplan.bin" > "$RUNNER_TEMP/apply-run.log" 2>&1
+          code=$?
+          if [ $code -eq 0 ]; then
+            grep -E '^Apply complete!' "$RUNNER_TEMP/apply-run.log" || echo "Apply complete! (marker line not found despite exit code 0)"
+          else
+            python3 "$GITHUB_WORKSPACE/.github/scripts/flatten_diag.py" "$RUNNER_TEMP/apply-run.log"
+          fi
+          exit $code
