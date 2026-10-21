@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/scripts/flatten_diag.py'
       - 'tests/test_flatten_diag.py'
+      - '.github/scripts/plan_diag.jq'
+      - 'tests/test_plan_diag.py'
 
 permissions:
   contents: read
@@ -39,3 +41,6 @@ jobs:
 
       - name: Run flatten_diag.py tests
         run: python3 -m pytest tests/test_flatten_diag.py -q
+
+      - name: Run plan_diag.jq tests
+        run: python3 -m pytest tests/test_plan_diag.py -q

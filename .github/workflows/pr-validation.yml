@@ -8,6 +8,7 @@ on:
       - 'lambda/**'
       - '.github/workflows/pr-validation.yml'
       - '.github/scripts/flatten_diag.py'
+      - '.github/scripts/plan_diag.jq'
 
 permissions:
   contents: read
@@ -113,6 +114,7 @@ jobs:
           set +e
           terraform plan \
             -lock=false \
+            -input=false \
             -no-color \
             -detailed-exitcode \
             -out="$RUNNER_TEMP/tfplan.bin" \
@@ -131,8 +133,15 @@ jobs:
           fi
           terraform show -no-color "$RUNNER_TEMP/tfplan.bin" > "$RUNNER_TEMP/plan-show.txt"
           terraform show -json "$RUNNER_TEMP/tfplan.bin" > "$RUNNER_TEMP/plan-show.json"
-          PLAN_LINE=$(grep -E '^Plan: ' "$RUNNER_TEMP/plan-show.txt" || echo "Plan: 0 to add, 0 to change, 0 to destroy.")
-          TYPES=$(jq -r '(.resource_changes // [])[] | select(.change.actions != ["no-op"]) | .type' "$RUNNER_TEMP/plan-show.json" | sort -u | paste -sd ', ' -)
+          PLAN_LINE=$(grep -E '^Plan: ' "$RUNNER_TEMP/plan-show.txt" || true)
+          if [ -z "$PLAN_LINE" ]; then
+            if [ "$CODE" = "0" ]; then
+              PLAN_LINE="Plan: 0 to add, 0 to change, 0 to destroy."
+            else
+              PLAN_LINE="Plan: counts unavailable (exit code $CODE)."
+            fi
+          fi
+          TYPES=$(jq -r '(.resource_changes // [])[] | select(.change.actions != ["no-op"]) | .type' "$RUNNER_TEMP/plan-show.json" | sort -u | paste -sd ',' - | sed 's/,/, /g')
           {
             echo "summary<<PLANSUMMARY_EOF"
             echo "$PLAN_LINE"
