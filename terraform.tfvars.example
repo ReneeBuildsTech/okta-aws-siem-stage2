@@ -2,8 +2,8 @@
 # Copy this file to terraform.tfvars and populate with your values.
 # NEVER commit terraform.tfvars — it is gitignored.
 #
-# Stage 1 prerequisite resources must already exist before applying Stage 2.
-# Stage 1 repo: https://github.com/ReneeBuildsTech/okta-aws-siem
+# Stage 2 builds the full pipeline itself; it only looks up the VPC and subnet named below,
+# which must already exist. Stage 1 (earlier, superseded design): https://github.com/ReneeBuildsTech/okta-aws-siem
 
 # ── AWS ──────────────────────────────────────────────────────────────────────
 
