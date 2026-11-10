@@ -1,0 +1,30 @@
+# Copy to terraform.tfvars (gitignored) and fill in real values.
+# Placeholders only below — none of these are real.
+
+aws_region = "us-east-1"
+
+github_repository = "example-owner/example-repo"
+
+# Broad on purpose: the plan role is read-only. GitHub's subject embeds
+# numeric owner/repo IDs, not just names -- anchor on
+# "repo:OWNER@OWNERID/REPO@REPOID:*" (OWNER, OWNERID, REPOID are
+# placeholders for the real values, obtained via the claims probe below).
+plan_sub_pattern = "repo:OWNER@OWNERID/REPO@REPOID:*"
+
+# DO NOT GUESS. Fill this in only after running the claims probe against
+# the repo's CUSTOM sub claim template (job_workflow_ref baked in via the
+# GitHub OIDC customization API) — see README.md. The claims probe is how
+# the exact string, including GitHub's numeric owner/repo IDs, was
+# obtained; pinning those IDs means a renamed or recreated repository
+# cannot assume this role. Left as an obviously invalid placeholder so an
+# un-filled tfvars fails closed if ever applied.
+apply_sub = "UNSET-RUN-THE-CLAIMS-PROBE-FIRST"
+
+data_bucket_name            = "example-bucket-data"
+athena_results_bucket_name  = "example-bucket-athena-results"
+state_bucket_name           = "example-bucket-tfstate"
+main_state_key              = "okta-siem/stage2/terraform.tfstate"
+
+# All other variables (resource names, SSM parameter paths, CI role
+# working names) have sensible defaults in variables.tf and don't need
+# to be set here unless you're overriding one.
