@@ -10,7 +10,7 @@
 
 ## Portfolio Summary
 
-Logging Okta authentication failures and CloudTrail activity is a compliance checkbox if nobody looks at the logs until after an incident. I built Stage 2 to make that review active instead of passive. The design routes Okta authentication failure events through Amazon EventBridge to a Lambda responder, which invokes Amazon Bedrock for AI threat triage and publishes enriched alerts to SNS. That path has only run against synthetic test events, and the rule can't receive Okta events as configured (see Known Limitations). Separately, a poller on the EC2 instance wrote Okta events to a shared S3 data lake (see Known Limitations), which fed Athena cross-project correlation; I built a QuickSight SOC dashboard on top of it that is now decommissioned. AWS CloudTrail with Insights anomaly detection ran in parallel, capturing API-plane activity across all regions. A GitHub Actions pipeline on GitHub-hosted runners, authenticating through OIDC roles, runs format, validate, and plan checks on pull requests and a daily drift check.
+Logging Okta authentication failures and CloudTrail activity is a compliance checkbox if nobody looks at the logs until after an incident. I built Stage 2 to make that review active instead of passive. The design routes Okta authentication failure events through Amazon EventBridge to a Lambda responder, which invokes Amazon Bedrock for AI threat triage and publishes enriched alerts to SNS. That path has only run against synthetic test events, and the rule can't receive Okta events as configured (see Known Limitations). Separately, a poller on the EC2 instance wrote Okta events to a shared S3 data lake (see Known Limitations), which fed Athena cross-project correlation; I built a QuickSight SOC dashboard on top of it that is now decommissioned. AWS CloudTrail with Insights anomaly detection ran in parallel, capturing API-plane activity across all regions. A GitHub Actions pipeline on GitHub-hosted runners, authenticating through OIDC roles, runs format, validate, and plan checks on pull requests, and drift detection is run on demand through manual dispatch (no scheduled run exists).
 
 **Key capabilities:**
 - **Event routing** — the EventBridge rule was designed to trigger on Okta `user.session.start` FAILURE events; it can't receive them as configured (see Known Limitations)
@@ -18,7 +18,7 @@ Logging Okta authentication failures and CloudTrail activity is a compliance che
 - **Org-level audit trail** — CloudTrail multi-region trail with `ApiCallRateInsight` anomaly detection
 - **Long-term log archival** — an S3 lifecycle rule sets a 2,555-day (7-year) expiry, exceeding the 12-month minimum in PCI DSS Req 10.5.1 (I chose 7 years). The 90-day Glacier IR transition is inactive: S3's default behavior since September 2024 skips objects under 128 KB, and these objects are small (about 1.2 KB each in a sampled day-partition older than 90 days) and well under 128 KB.
 - **SOC dashboard** — I connected QuickSight to Athena to visualize event types, actors, and outcomes across Okta and CloudTrail streams. I decided not to resubscribe: the fee wasn't justified for this project. As of 2026-10-16, the subscription is unsubscribed and the dashboard isn't reachable.
-- **GitOps-style CI/CD** — GitHub Actions runs a push-triggered Terraform plan, a manually confirmed apply, validation checks on same-repo pull requests, and a daily drift check
+- **GitOps-style CI/CD** — GitHub Actions runs a push-triggered Terraform plan, a manually confirmed apply, validation checks on same-repo pull requests, and an on-demand drift check run through manual dispatch (no scheduled run exists)
 
 ---
 
@@ -113,7 +113,7 @@ Compliance controls: PCI DSS v4.0 Req 10.3.4 · Req 10.5.1 · NIST AU-6 · AU-12
 - **GitHub Actions CI/CD** — push-triggered `terraform init → plan` on GitHub-hosted runners (`ubuntu-24.04`) under the OIDC plan role; `apply` runs under the OIDC apply role and requires a manual `workflow_dispatch` run from `main` with `confirm_apply` typed `apply`. Docs-only pushes (`.md`, `docs/**`, `LICENSE`) are ignored; PR validation runs only for pull requests from this repo, not forks.
 - **OIDC CI Roles** — `PLAN_ROLE_ARN` (pull requests, plan, drift detection) and `APPLY_ROLE_ARN` (apply job only), supplied as GitHub Actions secrets. The Terraform that provisions these roles is not part of `main` (see Known Limitations).
 - **PR Validation Workflow** — format check, validate, and plan on every pull request targeting `main`.
-- **Drift Detection Workflow** — scheduled daily `terraform plan` surfaces out-of-band infrastructure changes.
+- **Drift Detection Workflow** — `terraform plan` run on demand through manual dispatch surfaces out-of-band infrastructure changes; no scheduled run exists.
 
 ---
 
@@ -122,7 +122,7 @@ Compliance controls: PCI DSS v4.0 Req 10.3.4 · Req 10.5.1 · NIST AU-6 · AU-12
 | Layer | Technology | Justification |
 |---|---|---|
 | Language | Python 3.12 | Lambda runtime alignment; type hint support for structured event parsing |
-| IaC | Terraform >= 1.10.0 | Declarative infrastructure; S3 remote state with native locking (`use_lockfile`) prevents concurrent-apply corruption; state-tracked for drift detection via scheduled plan |
+| IaC | Terraform >= 1.10.0 | Declarative infrastructure; S3 remote state with native locking (`use_lockfile`) prevents concurrent-apply corruption; state-tracked for drift detection via an on-demand plan (manual dispatch) |
 | Compute | AWS EC2 (AL2023) + systemd | Persistent poller process; systemd service provides 60s poll cadence without cron gaps |
 | AI / ML | Amazon Bedrock — Claude Sonnet 4.6 | Structured SOC triage with Severity/Summary/Action output; cross-region inference for resilience |
 | Event routing | Amazon EventBridge | Native AWS event bus, designed for low-latency routing from Okta failure signal to Lambda responder; not yet exercised on live events (see Known Limitations) |
@@ -131,7 +131,7 @@ Compliance controls: PCI DSS v4.0 Req 10.3.4 · Req 10.5.1 · NIST AU-6 · AU-12
 | Analytics | Amazon Athena + AWS Glue | Federated SQL across all platform log sources; shared catalog reused by iam-auditor-ai |
 | Alerting | Amazon SNS | Shared topic reused across iam-auditor-ai, grc-access-ai, grc-compliance-monitor, with a single operator subscription |
 | Archival | S3 lifecycle rule (2,555-day expiry) | 7-year compliance window is declared; the 90-day Glacier IR transition is inactive (see Known Limitations) |
-| CI/CD | GitHub Actions (GitHub-hosted runners, OIDC roles) | Push-triggered plan, manually confirmed apply via `workflow_dispatch`, PR validation (same-repo only), and daily drift checks; review is the intended workflow, not an enforced one (see Known Limitations) |
+| CI/CD | GitHub Actions (GitHub-hosted runners, OIDC roles) | Push-triggered plan, manually confirmed apply via `workflow_dispatch`, PR validation (same-repo only), and on-demand drift checks via manual dispatch (no scheduled run); review is the intended workflow, not an enforced one (see Known Limitations) |
 | Secrets | AWS Secrets Manager + SSM Parameter Store | Runtime secret injection; no credentials in Lambda environment variables or source control |
 
 > **Enterprise equivalent:** This pipeline replicates the detection and enrichment layer of a commercial SIEM (Splunk ES, Microsoft Sentinel): event ingestion, AI-assisted triage, and SOC alerting, built on native AWS services with Bedrock replacing static correlation rules.
@@ -147,7 +147,7 @@ Compliance controls: PCI DSS v4.0 Req 10.3.4 · Req 10.5.1 · NIST AU-6 · AU-12
 | Audit trail integrity | CloudTrail log file validation enabled (digest files can be verified on demand; nothing alerts automatically); S3 versioning retains prior object versions | `main.tf` | PCI DSS Req 10.3.4 (log file validation, partial) |
 | Long-term retention | 2,555-day S3 expiry exceeds the 12-month minimum in PCI DSS Req 10.5.1 and supports NIST AU-11; the 90-day Glacier IR transition is declared but inactive (see Known Limitations) | `main.tf` | PCI DSS Req 10.5.1 |
 | GitOps workflow | Pull requests run format, validate, and plan checks before merging to `main`; review is the intended workflow, not an enforced one | `.github/workflows/` | — |
-| Drift detection | Scheduled daily Terraform plan surfaces unauthorized manual changes | `drift-detection.yml` | — |
+| Drift detection | On-demand Terraform plan (manual dispatch; no scheduled run) surfaces unauthorized manual changes | `drift-detection.yml` | — |
 | Least privilege (Lambda) | `okta-siem-responder-role` scoped to Bedrock, SNS, and CloudWatch Logs only | `main.tf` | NIST SP 800-53 AC-6 |
 | IMDSv2 enforced | Poller EC2 instance retains `http_tokens = required` from Stage 1 | `main.tf` | NIST SP 800-53 SC-18 |
 | No secrets in source control | AWS credentials in GitHub Actions secrets; the Okta API token is provisioned on the poller instance and is not handled by this repo's Lambda | `.gitignore` | General hygiene |
@@ -184,7 +184,7 @@ Compliance controls: PCI DSS v4.0 Req 10.3.4 · Req 10.5.1 · NIST AU-6 · AU-12
 | Detection posture | Passive ingestion only | EventBridge → Lambda response, designed for real time; not yet exercised on live events (see Known Limitations) |
 | Alert enrichment | Raw log storage | Designed to produce AI-classified Severity + Recommended Action per event |
 | API audit coverage | Okta events only | CloudTrail multi-region + Okta unified in shared data lake |
-| Infrastructure management | Manual AWS console | GitOps CI/CD: pull requests run validation checks, and a daily drift check runs |
+| Infrastructure management | Manual AWS console | GitOps CI/CD: pull requests run validation checks, and drift detection is run on demand through manual dispatch (no scheduled run exists) |
 | Log retention | No lifecycle policy | 2,555-day S3 expiry declared, exceeding the 12-month minimum in PCI DSS Req 10.5.1; Glacier IR transition declared but inactive (see Known Limitations) |
 | Anomaly detection | None | CloudTrail Insights `ApiCallRateInsight` baseline |
 
@@ -207,6 +207,7 @@ I'd rather be specific about what's advisory, untested, or still manual than let
 | QuickSight dashboard decommissioned | The dashboard was created in the AWS console with no Terraform resource, so it sat outside the GitOps path. I decommissioned it on 2026-10-16: the subscription is unsubscribed and the dashboard isn't reachable. | Decommissioned, not resubscribing |
 | Branch protection | `main` has no branch protection (not available on a private repo on the current GitHub plan); PRs are the intended workflow, not an enforced one | Upgrade plan or enable branch protection when available |
 | CI compute target | All four workflows run on GitHub-hosted `ubuntu-24.04` runners, and no workflow uses a self-hosted runner. The three that call AWS authenticate through OIDC, using a plan role (`PLAN_ROLE_ARN`: pull requests, plan, drift detection) and an apply role (`APPLY_ROLE_ARN`: the apply job only). The Terraform that provisions these roles is not part of `main`. | Add the role definitions to this repo's Terraform so the CI trust boundary is reproducible from source, and confirm the old runner registration is gone from the poller instance |
+| No scheduled drift detection | No scheduled drift detection runs; the `drift-detection.yml` workflow is manual dispatch only | Add a scheduled trigger to the workflow if scheduled drift detection is wanted |
 | Role separation depends on job-level conditions | `deploy.yml` holds both the plan job and the apply job. The apply role's trust policy can't tell jobs in one workflow file apart, so separation rests on which role each job assumes and on the apply job's `if:` condition (`workflow_dispatch` on `main` with `confirm_apply` typed `apply`). | Split plan and apply into separate workflow files so the apply role no longer depends on the `if:` condition. Planned, not started |
 | IAM wildcard scope | `okta-siem-responder-role`'s `CloudWatchLogs` statement uses `Resource = "arn:aws:logs:*:*:*"`, and its `BedrockInvoke` statement uses `Resource = "*"` — see [SECURITY.md](SECURITY.md) Known Limitations. The poller role's Secrets Manager statement also uses a wildcard path, and the declared `okta_secret_arn` variable is not referenced anywhere in `main.tf`. | Scope `CloudWatchLogs` to the specific log-group ARN; tighten `BedrockInvoke` to a foundation-model ARN pattern |
 | Poller not in version control | The process actually running on the EC2 instance and reaching Firehose was deployed by hand; its code isn't in this repo, Stage 1's repo, or either Terraform state | Bring the poller under this repo's version control and Terraform-managed deployment (e.g. via `user_data` or a configuration-management step), so it's reproducible from source |
@@ -331,7 +332,7 @@ okta-aws-siem-stage2/
     └── workflows/
         ├── deploy.yml               # Push-triggered plan; manually confirmed apply
         ├── pr-validation.yml        # PR-gated format + validate + plan
-        ├── drift-detection.yml      # Scheduled daily drift detection
+        ├── drift-detection.yml      # Drift detection (manual dispatch only)
         └── flattener-tests.yml      # pytest run for the two CI helper scripts
 ```
 

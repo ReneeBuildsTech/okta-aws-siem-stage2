@@ -10,7 +10,7 @@ This document maps the compliance controls actually implemented in Stage 2 of th
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
 | Req 10.2.1 | Audit logs capture all access to system components | CloudTrail (`org_trail`) captures all API activity account-wide; Okta System Log events (via Stage 1) and CloudTrail events both land in the shared data lake |
-| Req 10.4.1 | Log review processes are performed daily | `drift-detection.yml` runs a scheduled daily Terraform plan; EventBridge triggers real-time review of Okta failed-login events as they occur, not on a batch schedule |
+| Req 10.4.1 | Log review processes are performed daily | `drift-detection.yml` runs only on demand through manual dispatch (no scheduled run exists); EventBridge triggers real-time review of Okta failed-login events as they occur, not on a batch schedule |
 | Req 10.4.1.1 | Automated mechanisms perform log reviews | EventBridge rule (`okta_failed_logins`) automatically routes matching events to the `siem_responder` Lambda for Bedrock-assisted triage — no manual trigger required |
 | Req 10.5 | Audit log history is retained and available for analysis | CloudTrail log file validation enabled; S3 lifecycle policy enforces 7-year retention |
 | Req 10.7.1 | Failures of critical security control systems are detected, alerted, and addressed | SNS publishes every triage result (including Bedrock's severity classification) for operator action |
@@ -22,7 +22,7 @@ This document maps the compliance controls actually implemented in Stage 2 of th
 | Control ID | Requirement | Implementation Evidence |
 |---|---|---|
 | CC7.2 | The entity monitors system components for anomalies | CloudTrail Insights monitors `ApiCallRateInsight` deviations across all regions |
-| CC8.1 | Changes to infrastructure are authorized and tested before deployment | GitOps enforcement — all Terraform changes flow through PR validation (`pr-validation.yml`) before reaching `main`; daily drift detection surfaces any out-of-band manual change |
+| CC8.1 | Changes to infrastructure are authorized and tested before deployment | GitOps enforcement — all Terraform changes flow through PR validation (`pr-validation.yml`) before reaching `main`; drift detection, run on demand through manual dispatch (no scheduled run exists), can surface an out-of-band manual change |
 
 ---
 
@@ -33,7 +33,7 @@ This document maps the compliance controls actually implemented in Stage 2 of th
 | AC-6 | Least Privilege | `okta-siem-responder-role` scoped to exactly three action categories (Bedrock invoke, SNS publish, CloudWatch Logs) — no permissions beyond what the Lambda's own code path uses. **Known gap:** the `BedrockInvoke` and `CloudWatchLogs` statements both use a wildcard `Resource`, and the CloudWatch Logs one is not AWS-required (see SECURITY.md's Known Limitations for the specific fix) |
 | SC-8 | Transmission Confidentiality and Integrity | All API communication (Okta, Bedrock, SNS, CloudTrail) encrypted via TLS 1.2+ |
 | SC-18 | Mobile Code / SC generally | IMDSv2 enforced on the Stage 1 poller instance this stage builds on (`http_tokens = required`) |
-| SI-2 | Flaw Remediation | Daily scheduled drift detection catches configuration flaws before they compound |
+| SI-2 | Flaw Remediation | On-demand drift detection (manual dispatch only; no scheduled run exists) can catch configuration flaws when it is run |
 | SI-4 | System Monitoring | CloudTrail Insights automatically detects anomalous API call-rate patterns account-wide |
 | AU-2 | Event Logging | Okta System Log events (Stage 1) and CloudTrail events (Stage 2) both flow into the shared, queryable data lake |
 | AU-11 | Audit Record Retention | 7-year S3 lifecycle policy on CloudTrail and SIEM log storage |
@@ -55,7 +55,7 @@ This document maps the compliance controls actually implemented in Stage 2 of th
 
 | Control | Requirement | Implementation Evidence |
 |---|---|---|
-| § 164.308(a)(1) | Security management process | CloudTrail Insights + daily drift detection provide systematic, automated risk monitoring |
+| § 164.308(a)(1) | Security management process | CloudTrail Insights provides automated risk monitoring; drift detection is an on-demand check through manual dispatch, and no scheduled run exists |
 | § 164.312(b) | Audit controls | CloudTrail + Okta System Log together provide a continuous, verifiable record of account activity and identity events |
 | § 164.312(e)(1) | Transmission security | TLS enforced for all API communication |
 

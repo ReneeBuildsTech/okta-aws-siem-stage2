@@ -1,9 +1,6 @@
 name: Drift Detection
 
 on:
-  schedule:
-    # Runs daily at 08:00 UTC
-    - cron: '0 8 * * *'
   workflow_dispatch:
     # Allow manual trigger from GitHub Actions UI
 

@@ -9,6 +9,9 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Removed the daily schedule from the drift detection workflow (`drift-detection.yml`); drift detection is manual dispatch only
+
 ---
 
 ## [2.0.0] - 2026-06-16

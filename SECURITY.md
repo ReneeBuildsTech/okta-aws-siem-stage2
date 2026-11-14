@@ -36,7 +36,7 @@ You will receive a response within **72 hours**. If the vulnerability is confirm
 | Encryption in transit | TLS enforced on all Okta API and AWS SDK calls |
 | Audit trail | CloudTrail multi-region trail with log file validation enabled |
 | Access logging | CloudWatch Logs with 30-day retention; permanent cold storage in S3 |
-| Drift detection | Daily scheduled Terraform plan surfaces unauthorized infrastructure changes |
+| Drift detection | On-demand Terraform plan through manual dispatch surfaces unauthorized infrastructure changes; no scheduled run exists |
 
 ---
 
