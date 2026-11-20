@@ -4,7 +4,7 @@
 
 > **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
 > Previous: [pam-sim](https://github.com/ReneeBuildsTech/pam-sim) · Next: [iam-auditor-ai](https://github.com/ReneeBuildsTech/iam-auditor-ai)
-> Stage 1 (ingestion foundation) lives at [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) — the earlier version of this design. Stage 2's Terraform manages the AWS infrastructure for the ingestion pipeline (Kinesis Firehose, the Glue catalog, the S3 data lake bucket, the DynamoDB cursor table, the heartbeat alarm, SNS, and the EC2 instance and its role), and adds active threat detection and automated response on top, including the shared data lake consumed by iam-auditor-ai and both GRC projects (grc-access-ai, grc-compliance-monitor). Stage 1's state is no longer applied. The poller process actually running on the EC2 instance was deployed by hand and is not in this repo or in any Terraform state (see Known Limitations); Stage 1's own poller, by contrast, writes only to a local log file.
+> Stage 1 (ingestion foundation) lives at [ReneeBuildsTech/okta-aws-siem](https://github.com/ReneeBuildsTech/okta-aws-siem) — the earlier version of this design. Stage 2's Terraform manages the AWS infrastructure for the ingestion pipeline (Kinesis Firehose, the Glue catalog, the S3 data lake bucket, the DynamoDB cursor table, the heartbeat alarm, SNS, and the EC2 instance and its role), and adds active threat detection and automated response on top, including the shared data lake that iam-auditor-ai, multicloud-identity-governance and pam-sim write into. grc-access-ai and grc-compliance-monitor share the AWS account; I haven't verified an Athena join for either. Stage 1's state is no longer applied. The poller process actually running on the EC2 instance was deployed by hand and is not in this repo or in any Terraform state (see Known Limitations); Stage 1's own poller, by contrast, writes only to a local log file.
 
 ---
 
@@ -93,6 +93,7 @@ aws lambda invoke \
 Cross-project consumers of shared data lake:
   iam-auditor-ai ──► iam_audit_logs (Glue)
   MIG (Multicloud Identity Governance) ──► mcig_governance_findings (Glue)
+  pam-sim (k3s build) ──► vault_audit_logs (Glue), source=pam-sim/, from 2026-11-14
 ```
 
 > grc-compliance-monitor (Compliance Monitor) is on the same shared AWS account but has no verified Athena join against `okta_siem_logs` today. Its own compliance data lives in a local SQLite table (`compliance_findings`), which is not a Glue table.
@@ -111,7 +112,7 @@ Compliance controls: PCI DSS v4.0 Req 10.3.4 · Req 10.5.1 · NIST AU-6 · AU-12
 - **S3 Bucket Policy** — consolidated policy permitting Firehose delivery and CloudTrail writes to shared data lake bucket.
 - **QuickSight Dashboard** — Athena-connected SOC dashboard (`okta-siem-athena` dataset). Decommissioned as of 2026-10-16; the subscription is unsubscribed and the dashboard isn't reachable (see Known Limitations).
 - **GitHub Actions CI/CD** — push-triggered `terraform init → plan` on GitHub-hosted runners (`ubuntu-24.04`) under the OIDC plan role; `apply` runs under the OIDC apply role and requires a manual `workflow_dispatch` run from `main` with `confirm_apply` typed `apply`. Docs-only pushes (`.md`, `docs/**`, `LICENSE`) are ignored; PR validation runs only for pull requests from this repo, not forks.
-- **OIDC CI Roles** — `PLAN_ROLE_ARN` (pull requests, plan, drift detection) and `APPLY_ROLE_ARN` (apply job only), supplied as GitHub Actions secrets. The Terraform that provisions these roles is not part of `main` (see Known Limitations).
+- **OIDC CI Roles** — `PLAN_ROLE_ARN` (pull requests, plan, drift detection) and `APPLY_ROLE_ARN` (apply job only), supplied as GitHub Actions secrets. The roles and the GitHub OIDC provider are defined in `ci-oidc/`, a separate Terraform root with its own backend configuration (see `ci-oidc/README.md`).
 - **PR Validation Workflow** — format check, validate, and plan on every pull request targeting `main`.
 - **Drift Detection Workflow** — `terraform plan` run on demand through manual dispatch surfaces out-of-band infrastructure changes; no scheduled run exists.
 
@@ -128,7 +129,7 @@ Compliance controls: PCI DSS v4.0 Req 10.3.4 · Req 10.5.1 · NIST AU-6 · AU-12
 | Event routing | Amazon EventBridge | Native AWS event bus, designed for low-latency routing from Okta failure signal to Lambda responder; not yet exercised on live events (see Known Limitations) |
 | Serverless compute | AWS Lambda (Python 3.12) | Stateless responder; scales to event volume without EC2 management overhead |
 | Audit trail | AWS CloudTrail (multi-region, Insights) | API-plane coverage across all regions; Insights provides statistical anomaly baseline |
-| Analytics | Amazon Athena + AWS Glue | Federated SQL across all platform log sources; shared catalog reused by iam-auditor-ai |
+| Analytics | Amazon Athena + AWS Glue | SQL over the Okta, iam-auditor-ai, MIG and pam-sim tables in the shared catalog. CloudTrail objects land in S3 but have no Glue table yet |
 | Alerting | Amazon SNS | Shared topic reused across iam-auditor-ai, grc-access-ai, grc-compliance-monitor, with a single operator subscription |
 | Archival | S3 lifecycle rule (2,555-day expiry) | 7-year compliance window is declared; the 90-day Glacier IR transition is inactive (see Known Limitations) |
 | CI/CD | GitHub Actions (GitHub-hosted runners, OIDC roles) | Push-triggered plan, manually confirmed apply via `workflow_dispatch`, PR validation (same-repo only), and on-demand drift checks via manual dispatch (no scheduled run); review is the intended workflow, not an enforced one (see Known Limitations) |
@@ -209,6 +210,7 @@ I'd rather be specific about what's advisory, untested, or still manual than let
 | CI compute target | All four workflows run on GitHub-hosted `ubuntu-24.04` runners, and no workflow uses a self-hosted runner. The three that call AWS authenticate through OIDC, using a plan role (`PLAN_ROLE_ARN`: pull requests, plan, drift detection) and an apply role (`APPLY_ROLE_ARN`: the apply job only). The Terraform that provisions these roles is not part of `main`. | Add the role definitions to this repo's Terraform so the CI trust boundary is reproducible from source, and confirm the old runner registration is gone from the poller instance |
 | No scheduled drift detection | No scheduled drift detection runs; the `drift-detection.yml` workflow is manual dispatch only | Add a scheduled trigger to the workflow if scheduled drift detection is wanted |
 | Role separation depends on job-level conditions | `deploy.yml` holds both the plan job and the apply job. The apply role's trust policy can't tell jobs in one workflow file apart, so separation rests on which role each job assumes and on the apply job's `if:` condition (`workflow_dispatch` on `main` with `confirm_apply` typed `apply`). | Split plan and apply into separate workflow files so the apply role no longer depends on the `if:` condition. Planned, not started |
+| No permissions boundary on the CI roles | The apply role can write inline policies on the four `okta-siem-*` roles it manages (`iam:PutRolePolicy`, scoped to those four role ARNs). Nothing stops a compromised `deploy.yml` run from attaching a broader inline policy to one of them, which would indirectly raise what the EC2 poller can do, not just what CI can do. The plan role can also read the main root's Terraform state, which I accepted because lock-free plan runs need it. Details are in the `RESIDUAL RISK` section of `ci-oidc/README.md` | Apply a permissions boundary to those four roles from `ci-oidc/` in a later phase. It has to be derived from the union of the roles' actual current policies; a draft written alongside `ci-oidc/` would have omitted the S3 and Bedrock actions the live roles need and broken Firehose delivery and the responder Lambda |
 | IAM wildcard scope | `okta-siem-responder-role`'s `CloudWatchLogs` statement uses `Resource = "arn:aws:logs:*:*:*"`, and its `BedrockInvoke` statement uses `Resource = "*"` — see [SECURITY.md](SECURITY.md) Known Limitations. The poller role's Secrets Manager statement also uses a wildcard path, and the declared `okta_secret_arn` variable is not referenced anywhere in `main.tf`. | Scope `CloudWatchLogs` to the specific log-group ARN; tighten `BedrockInvoke` to a foundation-model ARN pattern |
 | Poller not in version control | The process actually running on the EC2 instance and reaching Firehose was deployed by hand; its code isn't in this repo, Stage 1's repo, or either Terraform state | Bring the poller under this repo's version control and Terraform-managed deployment (e.g. via `user_data` or a configuration-management step), so it's reproducible from source |
 | Bootstrap Python doesn't match the poller | The EC2 `user_data` installs the system `python3`/`python3-pip` packages, which on Amazon Linux 2023 resolve to Python 3.9 (EOL). The poller script targets Python 3.12, and the bootstrap doesn't install it. | Planned move of the poller to a managed runtime, which removes this bootstrap dependency |
@@ -237,7 +239,7 @@ okta-aws-siem-stage2 generates two signal streams: structured Okta authenticatio
 - Terraform >= 1.10.0 (required for native S3 state locking — see backend.tf)
 - AWS CLI configured with scoped IAM credentials
 - Amazon Bedrock model access enabled for `us.anthropic.claude-sonnet-4-6`
-- GitHub repository with Actions enabled, and the OIDC plan and apply roles that the `PLAN_ROLE_ARN` and `APPLY_ROLE_ARN` secrets point to (not provisioned by this repo's `main`)
+- GitHub repository with Actions enabled, and the OIDC plan and apply roles that the `PLAN_ROLE_ARN` and `APPLY_ROLE_ARN` secrets point to (created by `ci-oidc/`, which is applied separately from the root Terraform)
 
 ---
 
@@ -308,6 +310,7 @@ okta-aws-siem-stage2/
 ├── providers.tf                     # AWS provider version constraints
 ├── .terraform.lock.hcl              # Pinned provider versions (tracked on purpose)
 ├── terraform.tfvars.example         # Safe variable template — no secrets
+├── ci-oidc/                         # GitHub OIDC provider and the plan and apply CI roles (separate Terraform root; see ci-oidc/README.md)
 ├── README.md                        # Project overview, architecture and known limitations
 ├── CHANGELOG.md                     # Change history
 ├── COMPLIANCE                       # Compliance control mapping
@@ -347,6 +350,7 @@ okta-aws-siem-stage2/
 | grc-compliance-monitor — Compliance Monitor | [ReneeBuildsTech/grc-compliance-monitor](https://github.com/ReneeBuildsTech/grc-compliance-monitor) | Independent project on the same shared AWS account — no verified Athena join against `okta_siem_logs` exists today |
 | grc-access-ai — Access Certification | [ReneeBuildsTech/grc-access-ai](https://github.com/ReneeBuildsTech/grc-access-ai) | Shares the `okta-siem-alerts` SNS topic |
 | Multicloud Identity Governance (MIG) | [ReneeBuildsTech/multicloud-identity-governance](https://github.com/ReneeBuildsTech/multicloud-identity-governance) | Exports its findings into this shared Glue catalog (Okta, AWS, GCP; Azure deferred) |
+| pam-sim | [ReneeBuildsTech/pam-sim](https://github.com/ReneeBuildsTech/pam-sim) | Writes into this data lake. Its k3s build ships Vault audit events to `source=pam-sim/` (from 2026-11-14), queryable through its `vault_audit_logs` table in this Glue catalog. Cross-source queries aren't written yet |
 
 - **Author:** [ReneeBuilds.com](https://reneebuilds.com)
 - **License:** [MIT](LICENSE.md)
